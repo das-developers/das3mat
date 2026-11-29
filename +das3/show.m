@@ -9,6 +9,13 @@ function show(s)
 % output, for a struct you already hold.  Unknown structs fall back to
 % disp.
 
+% History
+%
+% 2026-10-31  CF 5.1  First version
+% 2026-11-29  CF 5.2  Shows the root, list-valued keys and dry run reasons
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	if ~isstruct(s)
 		disp(s);
 		return
@@ -75,14 +82,16 @@ function prnSource(s, bAll)
 	else
 		fprintf('URI:      %s\n', s.uri);
 	end
+	% The node's word is that the server may ask.  Whether it does is up to
+	% the source, request by request: one may hold back only its newest data.
 	if s.authrequired
 		if isempty(s.authrealm)
-			fprintf('Auth:     REQUIRED\n');
+			fprintf('Auth:     may ask for a login\n');
 		else
-			fprintf('Auth:     REQUIRED, realm "%s"\n', s.authrealm);
+			fprintf('Auth:     may ask for a login, realm "%s"\n', s.authrealm);
 		end
 	else
-		fprintf('Auth:     not required\n');
+		fprintf('Auth:     none\n');
 	end
 	if ~isempty(s.formats)
 		lGroups = unique({s.formats.group}, 'stable');

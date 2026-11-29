@@ -10,6 +10,12 @@ function [sMounts] = unmount(sNameOrUrl)
 %
 % See also das3.mount, das3.mounts
 
+% History
+%
+% 2026-11-29  CF 5.2  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	if nargin ~= 1
 		error('das3:argcheck', 'das3.unmount takes the name or the location of a mount');
 	end

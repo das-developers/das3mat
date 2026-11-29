@@ -2,17 +2,17 @@
  *
  * This file is part of das3mat, a MATLAB binding for the das2C library.
  *
- * das3mat is free software; you can redistribute it and/or modify it under
- * the terms of the GNU Lesser General Public License version 2.1 as published
- * by the Free Software Foundation.
+ * das3mat is released under the MIT license.  The full text is in the file
+ * LICENSE at the top of the source tree.
  *
- * das3mat is distributed in the hope that it will be useful, but WITHOUT ANY
- * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
- * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for
- * more details.
+ * SPDX-License-Identifier: MIT
+ */
+
+/* History
  *
- * You should have received a copy of the GNU Lesser General Public License
- * version 2.1 along with das3mat; if not, see <http://www.gnu.org/licenses/>.
+ * 2026-11-29  CF 5.2, CP  First version: logins saved once a server takes them
+ *
+ * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
 
 /* Logins: the prompt, das3.login, das3.logins and das3.logout.
@@ -29,9 +29,11 @@
  * sessions, without a mistyped password being the reason the file is
  * written.  So a login typed at a prompt or given to das3.login waits in
  * memory, usable, until a server that asked for one answers with data.
- * "Asked for" matters: plenty of sources marked as needing a login are
- * open from some networks, and a server that never asks takes any
- * password, which proves nothing.  A prompt only follows a server asking.
+ * "Asked for" matters: a node that says a login is required means the
+ * server may ask, and each source decides per request.  Juno asks only
+ * for its most recent six months, the data not yet released.  A server
+ * that does not ask takes any password, which proves nothing.  A prompt
+ * only follows a server asking.
  * For a login from das3.login the request is first sent bare, see
  * mxcred_waiting().
  *
@@ -186,6 +188,46 @@ static bool credById(const DasCredMgr* pMgr, int16_t nCred, DasCred* pOut)
 static bool credUsable(const DasCred* pCred)
 {
 	return (pCred->scheme != DASAUTH_NONE) && !(pCred->flags & (DASCRED_REJECTED | DASCRED_EXPIRED));
+}
+
+/* Move the waiting logins into another manager, which becomes the one the
+ * IDs in the waiting list refer to.  For das3.expire('catalog'): a new
+ * catalog session means a new manager, and that one has only what is in
+ * the key file.
+ *
+ * One a server has refused is not carried, it would never be sent again
+ * anyway.  One that will not copy is dropped with a warning, and costs
+ * being asked again. */
+void mxcred_carry(const DasCredMgr* pFrom, DasCredMgr* pTo)
+{
+	static char sSecret[DASCRED_SECRET_SZ];   /* too big for MATLAB's stack */
+	size_t uKept = 0;
+	size_t uLost = 0;
+	for(size_t u = 0; u < g_uPend; ++u){
+		char sServer[DASCRED_SRV_SZ], sRealm[DASCRED_REALM_SZ], sDataset[DASCRED_DSET_SZ];
+		DasCred cred;
+		init_DasCred(&cred, sServer, sizeof(sServer), sRealm, sizeof(sRealm), sDataset, sizeof(sDataset));
+		if(!credById(pFrom, g_aPend[u], &cred) || !credUsable(&cred)) continue;
+
+		int nLen = DasCredMgr_secret(pFrom, cred.id, sSecret, sizeof(sSecret));
+		int16_t nNew = -1;
+		if((nLen > 0) && ((size_t)nLen < sizeof(sSecret)))
+			nNew = DasCredMgr_addCred(
+				pTo, sServer, sRealm[0] ? sRealm : NULL, sDataset[0] ? sDataset : NULL
+			);
+		if((nNew > 0) &&
+		   (DasCredMgr_setSecret(pTo, nNew, cred.scheme, sSecret, &cred.expires) == DAS_OKAY))
+			g_aPend[uKept++] = nNew;
+		else
+			++uLost;
+		memset(sSecret, 0, sizeof(sSecret));
+	}
+	g_uPend = uKept;
+	if(uLost > 0){
+		das3mex_warn("%d login%s not yet saved did not carry over and will be asked "
+		             "for again.  %s", (int)uLost, (uLost == 1) ? "" : "s", das3mex_lastErr());
+		das3mex_clearErr();
+	}
 }
 
 /* Prompt answers become waiting logins, those the server did not refuse.

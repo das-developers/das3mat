@@ -15,7 +15,10 @@ function [sSrc] = source(sPath, varargin)
 %
 %   name, title, summary, version, uri, url
 %   servers       base URLs the source is served from, mirrors after the first
-%   authrequired  true if the server wants a login (see das3.login)
+%   authrequired  true if the node says a login is required.  That means
+%                 the server may ask for one, not that it always does: a
+%                 source can hold back only part of its data, the newest
+%                 months say.  See das3.login
 %   authrealm     the HTTP realm it announces, if known
 %   mime          the media type the default query produces
 %   examples      struct array: label, and keys (the KEY=VALUE list that
@@ -34,6 +37,12 @@ function [sSrc] = source(sPath, varargin)
 %   das3.get(PATH, 'time', {'2021-02-21', '2021-02-22'})
 %
 % See also das3.node, das3.get, das3.show
+
+% History
+%
+% 2026-10-31  CF 5.1  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
 	p = inputParser;
 	p.addParameter('accept', '', @(x) ischar(x) || isstring(x) || iscellstr(x));

@@ -32,6 +32,12 @@ function [lKeys, sOpts, sLocal] = reqargs(varargin)
 % Write 'flag=true' or 'flag', true for a toggle followed by another bare
 % key.
 
+% History
+%
+% 2026-10-31  CF 5.1  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	lKeys = {};
 	sOpts = struct('accept', '', 'timeout', [], 'quiet', []);
 	sLocal = struct('file', '', 'dryrun', false);

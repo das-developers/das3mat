@@ -2,17 +2,18 @@
  *
  * This file is part of das3mat, a MATLAB binding for the das2C library.
  *
- * das3mat is free software; you can redistribute it and/or modify it under
- * the terms of the GNU Lesser General Public License version 2.1 as published
- * by the Free Software Foundation.
+ * das3mat is released under the MIT license.  The full text is in the file
+ * LICENSE at the top of the source tree.
  *
- * das3mat is distributed in the hope that it will be useful, but WITHOUT ANY
- * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
- * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for
- * more details.
+ * SPDX-License-Identifier: MIT
+ */
+
+/* History
  *
- * You should have received a copy of the GNU Lesser General Public License
- * version 2.1 along with das3mat; if not, see <http://www.gnu.org/licenses/>.
+ * 2026-10-31  CF 5.1      First version: the gateway, session and settings
+ * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8: seed, mounts, expire
+ *
+ * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
 
 /* das3mex: the gateway.
@@ -53,6 +54,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <math.h>
+#include <time.h>
 
 #include "das3mex.h"
 
@@ -64,6 +66,7 @@ typedef struct {
 	float rTimeout;
 	bool  bQuiet;
 	bool  bPrompt;                  /* may ask MATLAB for a password */
+	bool  bFresh;                   /* check disk copies of nodes every time */
 	int   nLogLevel;
 } das3mex_knobs;
 
@@ -72,6 +75,11 @@ static bool g_bKnobInit = false;
 
 static DasCat* g_pCat = NULL;
 static bool g_bInit = false;
+
+/* When das3.expire('catalog') last ran, 0 for never.  It is a fact about
+ * the copies on disk, not about the session, so 'reset' leaves it alone.
+ * See cacheAge(). */
+static time_t g_tExpire = 0;
 
 /* das2C keeps no copy of its messages, so the hook does: errors for the
  * MATLAB error that follows a failed call, warnings for the end of the
@@ -334,11 +342,29 @@ static void libInit(void)
 	g_bInit = true;
 }
 
-DasCat* das3mex_cat(void)
+/* How long a copy of a node on disk is used without asking its server.
+ *
+ * The session's DasCat holds the number but does not decide it, since two
+ * things here do: the 'fresh' setting, and das3.expire('catalog').  das2C
+ * has no "distrust what is on disk now", only an age.  So for the cache
+ * age after an expire every copy is checked, and once that long has gone
+ * by the ones written before the expire are past the age on their own.
+ * Copies written since get checked too in that hour, which costs a round
+ * trip with no body for a node on its first use in the session. */
+static int cacheAge(void)
 {
-	libInit();
-	if(g_pCat != NULL) return g_pCat;
+	if(g_knob.bFresh) return 0;
+	if(g_tExpire != 0){
+		if(difftime(time(NULL), g_tExpire) <= (double)DASCAT_NODE_TTL_SEC) return 0;
+		g_tExpire = 0;
+	}
+	return DASCAT_NODE_TTL_SEC;
+}
 
+/* A catalog session with the key file loaded, the prompt set and the node
+ * cache on in its default spot.  Never NULL, a failure is raised. */
+static DasCat* newSession(void)
+{
 	/* Saved logins, from the key file das_fetch uses, so that one login
 	   serves the command line and MATLAB.  Where paths start is NOT read
 	   from the environment, unlike das_fetch's DASFETCH_SEED: a script
@@ -359,8 +385,8 @@ DasCat* das3mex_cat(void)
 
 	char sAgent[128];
 	snprintf(sAgent, sizeof(sAgent), "das3mat/" DAS3MAT_VERSION " (das2C %s)", daslib_version());
-	g_pCat = new_DasCat(pMgr, sAgent);
-	if(g_pCat == NULL){
+	DasCat* pCat = new_DasCat(pMgr, sAgent);
+	if(pCat == NULL){
 		del_DasCredMgr(pMgr);
 		das3mex_raise(ERRID_INTERN, "catalog session");
 	}
@@ -370,11 +396,71 @@ DasCat* das3mex_cat(void)
 	   walk the catalog over the network again, nor repeat what das_fetch
 	   fetched a minute ago.  A user directory too long for the cache only
 	   costs speed. */
-	if(DasCat_setCaching(g_pCat, true) != DAS_OKAY){
+	if(DasCat_setCaching(pCat, true) != DAS_OKAY){
 		das3mex_warn("Catalog nodes will not be cached on disk.  %s", g_sLastErr);
 		g_sLastErr[0] = '\0';
 	}
+	return pCat;
+}
+
+DasCat* das3mex_cat(void)
+{
+	libInit();
+	if(g_pCat == NULL) g_pCat = newSession();
+
+	/* Every command comes through here, which makes it the place the age
+	   is kept current.  It moves with the clock, see cacheAge(). */
+	DasCat_setCacheAge(g_pCat, cacheAge());
 	return g_pCat;
+}
+
+/* das3.expire('catalog'): let go of every node loaded and stop trusting
+ * the copies on disk, keeping all else.
+ *
+ * das2C frees nodes only with the session, and the session owns the
+ * credentials manager, so a new session is made and what the old one held
+ * is carried over by hand.  Asked of das2C as one call, see
+ * request_das3mat_cat_expire.md in its co_notes.
+ *
+ * Not carried: a "rejected" mark on a login that is in the key file.  It
+ * is sent once more, refused once more and marked again.
+ *
+ * Nothing here may raise between making the new session and the swap
+ * without freeing it, MATLAB errors do not unwind C. */
+static void expireCatalog(void)
+{
+	DasCat* pOld = das3mex_cat();
+	DasCat* pNew = newSession();
+	bool bOk = true;
+
+	const char* sUrl = DasCat_seedUrl(pOld);
+	const char* sUri = DasCat_seedUri(pOld);
+	if((sUrl != NULL) && (sUrl[0] == '\0')) sUrl = NULL;
+	if((sUri != NULL) && (sUri[0] == '\0')) sUri = NULL;
+	if(DasCat_setSeed(pNew, sUrl, sUri) != DAS_OKAY) bOk = false;
+
+	size_t uMounts = DasCat_numMounts(pOld);
+	for(size_t u = 0; (u < uMounts) && bOk; ++u){
+		if(!DasCat_mountAt(pOld, u, &sUrl, &sUri) ||
+		   (DasCat_mount(pNew, sUrl, sUri) != DAS_OKAY)) bOk = false;
+	}
+
+	DasCat_setAgent(pNew, DasCat_agent(pOld));
+	if(bOk && (DasCat_cacheDir(pOld) != NULL) &&
+	   (DasCat_setCacheDir(pNew, DasCat_cacheDir(pOld)) != DAS_OKAY)) bOk = false;
+	if(bOk && (DasCat_caching(pNew) != DasCat_caching(pOld)) &&
+	   (DasCat_setCaching(pNew, DasCat_caching(pOld)) != DAS_OKAY)) bOk = false;
+
+	if(!bOk){
+		del_DasCat(pNew);
+		das3mex_raise(ERRID_INTERN, "The session could not be carried over, it is as it was");
+	}
+
+	mxcred_carry(DasCat_credMgr(pOld), DasCat_credMgr(pNew));
+	del_DasCat(pOld);
+	g_pCat = pNew;
+	g_tExpire = time(NULL);
+	DasCat_setCacheAge(g_pCat, cacheAge());
 }
 
 float das3mex_timeout(void){ return g_knob.rTimeout; }
@@ -403,7 +489,7 @@ static mxArray* settingsToMx(void)
 	};
 	mxArray* pS = mx_struct(sizeof(aF)/sizeof(aF[0]), aF);
 	mxSetField(pS, 0, "cache", mx_str(DasCat_caching(pCat) ? DasCat_cacheDir(pCat) : "none"));
-	mxSetField(pS, 0, "fresh", mxCreateLogicalScalar(DasCat_cacheAge(pCat) <= 0));
+	mxSetField(pS, 0, "fresh", mxCreateLogicalScalar(g_knob.bFresh));
 	mxSetField(pS, 0, "agent", mx_str(DasCat_agent(pCat)));
 	mxSetField(pS, 0, "timeout", mxCreateDoubleScalar(g_knob.rTimeout));
 	mxSetField(pS, 0, "quiet", mxCreateLogicalScalar(g_knob.bQuiet));
@@ -449,6 +535,7 @@ static void settingsFromMx(const mxArray* pS)
 		libInit();
 		dropSession();
 		dasfs_setUserDir(sUserDir);
+		g_knob.bFresh = false;   /* goes with the session, as when DasCat held it */
 	}
 	DasCat* pCat = das3mex_cat();
 
@@ -463,9 +550,10 @@ static void settingsFromMx(const mxArray* pS)
 				das3mex_raise(ERRID_ARG, "cache");
 		}
 	}
-	if(fieldOf(pS, "fresh") != NULL)
-		DasCat_setCacheAge(pCat, mx_fieldBool(pS, "fresh", false) ? 0 : DASCAT_NODE_TTL_SEC);
 	if(bAgent) DasCat_setAgent(pCat, sAgent);
+
+	g_knob.bFresh = mx_fieldBool(pS, "fresh", g_knob.bFresh);
+	DasCat_setCacheAge(pCat, cacheAge());
 
 	g_knob.rTimeout = (float)rTimeout;
 	g_knob.bQuiet = mx_fieldBool(pS, "quiet", g_knob.bQuiet);
@@ -552,6 +640,18 @@ static mxArray* dispatch(const char* sCmd, int nIn, const mxArray* pIn[])
 		}
 		defaults();
 		if(g_bInit) daslog_setLevel(g_knob.nLogLevel);
+		return mxCreateLogicalScalar(true);
+	}
+
+	if(strcmp(sCmd, "expire") == 0){
+		/* One word saying what, since there will be more to expire than
+		   catalog nodes.  None given is refused, not taken as "all": a
+		   script written today must not start throwing away whatever is
+		   added later. */
+		char sWhat[32] = {'\0'};
+		if((nIn != 2) || !mx_toStr(pIn[1], sWhat, sizeof(sWhat)) || (strcmp(sWhat, "catalog") != 0))
+			das3mex_fail(ERRID_ARG, "expire takes what to expire.  The choices are: 'catalog'");
+		expireCatalog();
 		return mxCreateLogicalScalar(true);
 	}
 

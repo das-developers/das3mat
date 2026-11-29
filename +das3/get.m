@@ -63,6 +63,13 @@ function [sResult] = get(sPath, varargin)
 %
 % See also das3.node, das3.source, das3.login, das3.config
 
+% History
+%
+% 2026-10-31  CF 5.1  First version, as das3.query
+% 2026-11-29  CF 5.2  Renamed das3.get; a dry run says ok and why
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	[lKeys, sOpts, sLocal] = reqargs(varargin{:});
 
 	if sLocal.dryrun

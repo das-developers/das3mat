@@ -7,6 +7,12 @@ function [sUser, sPass] = credprompt(sServer, sRealm, sDataset, sMsg)
 % one are fragile across releases.  das logins are a light gate, not an
 % institutional password, see das3.login.
 
+% History
+%
+% 2026-10-31  CF 5.1  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	sUser = '';
 	sPass = '';
 	if nargin < 4, sMsg = ''; end

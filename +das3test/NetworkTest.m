@@ -6,6 +6,13 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 	% of whoever runs them must not let the login tests through, and the
 	% node cache starts empty so that the catalog is really asked.
 
+	% History
+	%
+	% 2026-10-31  CF 5.1  First version
+	% 2026-11-29  CF 5.2  Failover and login tests against the live servers
+	%
+	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	properties
 		sTmp
 	end
@@ -87,6 +94,24 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 			n = das3.node('site:/uiowa'); %#ok<NASGU>
 			d = dir(fullfile(tc.sTmp, 'cache', 'nodes'));
 			tc.verifyGreaterThan(numel(d), 2);
+		end
+
+		function expireChecksCopies(tc)
+			% After an expire the copies on disk are asked about, not
+			% thrown away and not trusted: the walk works, the files are
+			% still there, and das2C says it went to the servers
+			n1 = das3.node('site:/uiowa');
+			sDir = fullfile(tc.sTmp, 'cache', 'nodes');
+			nFiles = numel(dir(sDir));
+			das3.expire('catalog');
+			tc.verifyEqual(numel(dir(sDir)), nFiles);
+			das3.config('loglevel', 'debug');
+			sLog = evalc('n2 = das3.node(''site:/uiowa'');');
+			das3.config('loglevel', 'warn');
+			tc.verifyEqual(n2, n1);
+			% das2C's wording at 'debug', so a peg move may need these moved
+			tc.verifyFalse(contains(sLog, 'read from cache'), 'a copy was used unchecked');
+			tc.verifyTrue(contains(sLog, 'Connecting to'), 'no server was asked');
 		end
 
 		function collectionPicksStream(tc)

@@ -5,6 +5,13 @@
 # Override MATLAB_ROOT if the guess below is wrong, i.e.
 #   make MATLAB_ROOT=/opt/MATLAB/R2024a
 
+# History
+#
+# 2026-10-31  CF 5.1      First version, never run
+# 2026-11-29  CF 5.2, CP  das2C built with DFT=no, no FFTW; still not run
+#
+# CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 ifeq ($(MATLAB_ROOT),)
 MATLAB_ROOT:=$(shell ls -d /Applications/MATLAB_R20*.app 2>/dev/null | tail -1)
 endif
@@ -32,8 +39,9 @@ endif
 ##############################################################################
 # das2C, a submodule built in place.  SPICE and CDF programs are not needed
 # by the binding; leaving them out skips two large downloads.  DFT=no leaves
-# out das2C's spectral code and with it FFTW, a GPL library this LGPL mex
-# should not carry; MATLAB has its own fft.
+# out das2C's spectral code and with it FFTW.  FFTW is under the GPL, and a
+# mex file with it inside would be too, where one without is under das2C's
+# LGPL.  MATLAB has its own fft.
 
 DAS2C:=deps/das2C
 DAS2C_BD:=$(DAS2C)/build.$(N_ARCH)

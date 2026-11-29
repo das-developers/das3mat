@@ -46,6 +46,13 @@ function [sSeed] = seed(sFirst, sName)
 %
 % See also das3.mount, das3.node, das3.config
 
+% History
+%
+% 2026-10-31  CF 5.1      First version, as das3.root
+% 2026-11-29  CF 5.2, CP  Renamed das3.seed; a seed can be a catalog name
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	if nargin == 0
 		s = das3mex('seed');
 	else

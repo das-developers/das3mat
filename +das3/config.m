@@ -25,14 +25,18 @@ function [sCfg] = config(varargin)
 %              under an hour old.  Changed ones are downloaded again, the
 %              rest kept, and an unreachable server leaves the saved copy
 %              in use with a warning.  Nodes already loaded in this
-%              session are not asked about again; das3.config('reset')
+%              session are not asked about again; das3.expire('catalog')
 %              lets go of them.
 %   'agent'    The HTTP user agent string to send.
 %   'userdir'  Where das keeps things for you: saved logins and, by
 %              default, the node cache.  Normally .das under your home
 %              directory, shared with das_fetch.  Changing it starts a new
-%              session: nodes loaded so far, the seed, the mounts and any
-%              login not yet saved are let go.
+%              session that knows nothing of the old one: nodes loaded so
+%              far, the seed, the mounts, any login not yet saved, and the
+%              'cache', 'fresh' and 'agent' settings are let go.  Settings
+%              given in the same call apply to the new session.  Handy
+%              for tests, which get a clean slate in a directory of their
+%              own.
 %
 % Where paths start and what is mounted are not settings, see das3.seed
 % and das3.mount.  Warnings from das2C are MATLAB warnings with the
@@ -41,7 +45,14 @@ function [sCfg] = config(varargin)
 % 'reset' lets go of everything the session holds: loaded nodes, the seed,
 % the mounts, logins not yet saved, and these settings.
 %
-% See also das3.seed, das3.mount, das3.login
+% See also das3.seed, das3.mount, das3.login, das3.expire
+
+% History
+%
+% 2026-10-31  CF 5.1  First version
+% 2026-11-29  CF 5.2  Settings only, seed and mounts moved out; adds userdir
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
 	if (nargin == 1) && (ischar(varargin{1}) || isstring(varargin{1})) ...
 			&& strcmpi(char(varargin{1}), 'reset')

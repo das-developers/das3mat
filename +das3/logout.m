@@ -20,6 +20,12 @@ function [nGone] = logout(where)
 %
 % See also das3.login, das3.logins
 
+% History
+%
+% 2026-11-29  CF 5.2  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	if nargin ~= 1
 		error('das3:argcheck', 'das3.logout takes a catalog path or logins from das3.logins');
 	end

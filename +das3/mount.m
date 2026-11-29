@@ -25,6 +25,12 @@ function [sMounts] = mount(sUrl, sName)
 %
 % See also das3.unmount, das3.mounts, das3.seed
 
+% History
+%
+% 2026-11-29  CF 5.2  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	if nargin ~= 2
 		error('das3:argcheck', 'das3.mount takes a location and the catalog name it stands for');
 	end

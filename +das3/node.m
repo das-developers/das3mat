@@ -32,6 +32,13 @@ function [sNode] = node(sPath)
 %
 % See also das3.source, das3.get, das3.show, das3.seed
 
+% History
+%
+% 2026-10-31  CF 5.1  First version
+% 2026-11-29  CF 5.2  Full catalog names and the site: shorthand
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	if nargin < 1, sPath = ''; end
 	s = das3mex('node', char(sPath));
 	if nargout > 0

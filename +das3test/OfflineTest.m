@@ -6,6 +6,13 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 	% neither the saved logins nor the node cache of whoever runs them is
 	% read or written.
 
+	% History
+	%
+	% 2026-10-31  CF 5.1  First version
+	% 2026-11-29  CF 5.2  Adds seed, mount, login and expire tests
+	%
+	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	properties
 		sFixDir
 		sTmp
@@ -80,6 +87,30 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyFalse(s.quiet);
 			tc.verifyTrue(startsWith(s.agent, 'das3mat/'));
 			tc.verifyNotEqual(s.userdir, tc.sTmp);
+		end
+
+		function userDirIsACleanSlate(tc)
+			% A new user directory is a new session.  What the old one held
+			% is gone, settings given along with the directory apply to the
+			% new one, and the settings no session holds stay.
+			sElse = fullfile(tc.sTmp, 'another');
+			das3.seed(fullfile(tc.sFixDir, 'geomagcoords.json'));
+			das3.mount(fullfile(tc.sFixDir, 'geomagcoords.json'), 'site:/x/a');
+			das3.config('agent', 'tester/1', 'fresh', true, 'cache', 'none', 'timeout', 3);
+
+			s = das3.config('userdir', sElse, 'agent', 'tester/2');
+			tc.verifyEqual(s.userdir, sElse);
+			tc.verifyEqual(s.agent, 'tester/2');
+			tc.verifyFalse(s.fresh);
+			tc.verifyEqual(s.cache, fullfile(sElse, 'cache', 'nodes'));
+			tc.verifyEqual(s.timeout, 3);
+			tc.verifyTrue(s.quiet);
+			tc.verifyEmpty(das3.seed().url);
+			tc.verifyEmpty(das3.mounts);
+
+			% Naming the directory already in use changes nothing
+			das3.config('fresh', true);
+			tc.verifyTrue(das3.config('userdir', sElse).fresh);
 		end
 
 		function badSetting(tc)
@@ -356,6 +387,64 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 
 			tc.verifyError(@() das3.login('', 'a:b', 'x'), 'das3:argcheck');
 			tc.verifyEmpty(das3.logins);
+		end
+
+		function expireNeedsWhat(tc)
+			% Not "everything": more will be expirable later
+			tc.verifyError(@() das3.expire(), 'das3:argcheck');
+			tc.verifyError(@() das3.expire('everything'), 'das3:argcheck');
+			tc.verifyError(@() das3.expire(1), 'das3:argcheck');
+		end
+
+		function expireRereadsNodes(tc)
+			% A node is read once per session, so an edit to it does not
+			% show until the catalog is expired
+			sUri = 'site:/uiowa/tracers/tracers-2/spice/geomagcoords';
+			sFile = fullfile(tc.sTmp, 'edited.json');
+			sText = fileread(fullfile(tc.sFixDir, 'geomagcoords.json'));
+			fid = fopen(sFile, 'w'); fwrite(fid, sText); fclose(fid);
+			das3.seed(sFile, sUri);
+			tc.verifyEqual(das3.node('').label, 'GeomagCoords');
+
+			sText = strrep(sText, '"label" : "GeomagCoords"', '"label" : "Edited"');
+			fid = fopen(sFile, 'w'); fwrite(fid, sText); fclose(fid);
+			tc.verifyEqual(das3.node('').label, 'GeomagCoords');
+
+			das3.expire('catalog');
+			tc.verifyEqual(das3.node('').label, 'Edited');
+			das3.expire("Catalog");             % a string, any case
+		end
+
+		function expireKeepsTheRest(tc)
+			% Only nodes go: where paths start, what is mounted, the
+			% settings and a login no server has taken yet all stay
+			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
+			sOther = fullfile(tc.sFixDir, 'geomagcoords.json');
+			das3.seed(sFile, 'test:/a/survey');
+			das3.mount(sOther, 'site:/x/a');
+			das3.mount('https://example.org/b.json', 'tag:example.org,2026:b');
+			das3.config('agent', 'expire-test/1.0', 'timeout', 7, 'fresh', true, ...
+				'cache', fullfile(tc.sTmp, 'elsewhere'));
+			das3.login('', 'someone', 'not-a-real-password');
+			sCfg = das3.config;
+			sSeed = das3.seed;
+			lMounts = das3.mounts;
+			lLogins = das3.logins;
+			tc.verifyEqual(numel(lLogins), 2);
+
+			das3.expire('catalog');
+			tc.verifyEqual(das3.config, sCfg);
+			tc.verifyEqual(das3.seed, sSeed);
+			tc.verifyEqual(das3.mounts, lMounts);
+			tc.verifyEqual(das3.logins, lLogins);
+			tc.verifyFalse(any([lLogins.saved]));
+
+			% A waiting login is still one that can be withdrawn, and the
+			% node cache can still be turned off and stay off
+			tc.verifyEqual(das3.logout(''), 2);
+			das3.config('cache', 'none');
+			das3.expire('catalog');
+			tc.verifyEqual(das3.config().cache, 'none');
 		end
 
 		function loginsSurviveReset(tc)

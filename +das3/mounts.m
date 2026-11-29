@@ -9,6 +9,12 @@ function [sMounts] = mounts()
 %
 % See also das3.mount, das3.unmount
 
+% History
+%
+% 2026-11-29  CF 5.2  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	s = das3mex('mounts');
 	if nargout > 0
 		sMounts = s;

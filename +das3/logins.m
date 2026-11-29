@@ -21,6 +21,12 @@ function [sLogins] = logins()
 %
 % See also das3.login, das3.logout
 
+% History
+%
+% 2026-11-29  CF 5.2  First version
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	s = das3mex('logins');
 	if nargout > 0
 		sLogins = s;

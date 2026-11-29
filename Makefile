@@ -12,5 +12,11 @@
 # uname here.  Windows uses nmake with buildfiles/windows.mak (to be written).
 # Overrides such as MATLAB_ROOT=... and N_ARCH=... go on the command line.
 
+# History
+#
+# 2026-10-31  CF 5.1  First version
+#
+# CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 UNAME:=$(shell uname -s)
 include buildfiles/$(UNAME).mak

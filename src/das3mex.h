@@ -2,17 +2,18 @@
  *
  * This file is part of das3mat, a MATLAB binding for the das2C library.
  *
- * das3mat is free software; you can redistribute it and/or modify it under
- * the terms of the GNU Lesser General Public License version 2.1 as published
- * by the Free Software Foundation.
+ * das3mat is released under the MIT license.  The full text is in the file
+ * LICENSE at the top of the source tree.
  *
- * das3mat is distributed in the hope that it will be useful, but WITHOUT ANY
- * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
- * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for
- * more details.
+ * SPDX-License-Identifier: MIT
+ */
+
+/* History
  *
- * You should have received a copy of the GNU Lesser General Public License
- * version 2.1 along with das3mat; if not, see <http://www.gnu.org/licenses/>.
+ * 2026-10-31  CF 5.1  First version
+ * 2026-11-29  CF 5.2  Reworked for das2C v3.0.8, adds logins and expire
+ *
+ * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
 
 /* Shared declarations for the das3mex MEX gateway.
@@ -180,6 +181,11 @@ void mxcred_accepted(const char* sUrl);
 
 /* Forget the logins waiting to be proven, part of 'reset' */
 void mxcred_reset(void);
+
+/* The catalog session is being replaced and pTo is its manager.  Logins
+ * waiting to be proven are copied into it from pFrom, which the caller
+ * frees afterwards. */
+void mxcred_carry(const DasCredMgr* pFrom, DasCredMgr* pTo);
 
 /* das3mex('login', path, user, pass) -> number of servers it was set for */
 mxArray* mxcred_login(const char* sPath, const char* sUser, const char* sPass);

@@ -27,6 +27,13 @@ function login(sPath, sUser, sPass)
 %
 % See also das3.logins, das3.logout, das3.get
 
+% History
+%
+% 2026-10-31  CF 5.1  First version
+% 2026-11-29  CF 5.2  Takes a catalog path, not a server
+%
+% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
+
 	if nargin < 1
 		error('das3:argcheck', 'das3.login needs the catalog path of a data source');
 	end

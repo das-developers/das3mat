@@ -2,17 +2,18 @@
  *
  * This file is part of das3mat, a MATLAB binding for the das2C library.
  *
- * das3mat is free software; you can redistribute it and/or modify it under
- * the terms of the GNU Lesser General Public License version 2.1 as published
- * by the Free Software Foundation.
+ * das3mat is released under the MIT license.  The full text is in the file
+ * LICENSE at the top of the source tree.
  *
- * das3mat is distributed in the hope that it will be useful, but WITHOUT ANY
- * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
- * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for
- * more details.
+ * SPDX-License-Identifier: MIT
+ */
+
+/* History
  *
- * You should have received a copy of the GNU Lesser General Public License
- * version 2.1 along with das3mat; if not, see <http://www.gnu.org/licenses/>.
+ * 2026-10-31  CF 5.1      First version: catalog nodes and sources as structs
+ * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8, adds server failover
+ *
+ * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
 
 /* Catalog nodes, sources and requisitions as MATLAB structs.
