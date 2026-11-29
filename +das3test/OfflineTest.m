@@ -1,30 +1,44 @@
 classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 	% Tests that need no network: the mex loads, settings round trip, and
 	% catalog nodes saved under fixtures/ resolve as a local seed.
+	%
+	% Every test runs with 'userdir' pointed at a scratch directory, so
+	% neither the saved logins nor the node cache of whoever runs them is
+	% read or written.
 
 	properties
 		sFixDir
+		sTmp
 	end
 
 	methods (TestClassSetup)
 		function setup(tc)
-			tc.sFixDir = fullfile(fileparts(mfilename('fullpath')), 'fixtures');
-			das3.config('reset');
+			sHere = fileparts(mfilename('fullpath'));
+			tc.sFixDir = fullfile(sHere, 'fixtures');
+			tc.sTmp = fullfile(fileparts(sHere), 'tmp', 'das3test_offline');
+			if isfolder(tc.sTmp), rmdir(tc.sTmp, 's'); end
+			mkdir(tc.sTmp);
 		end
 	end
 
-	methods (TestMethodTeardown)
-		function teardown(~)
+	methods (TestClassTeardown)
+		function cleanup(tc)
 			das3.config('reset');
+			if isfolder(tc.sTmp), rmdir(tc.sTmp, 's'); end
+		end
+	end
+
+	methods (TestMethodSetup)
+		function freshSession(tc)
+			das3.config('reset');
+			das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false);
 		end
 	end
 
 	methods (Static)
 		function v = key(r, sName)
-			% One resolved key of a dry run result, '' if absent.  Old nodes
-			% spell min as minimum, so a prefix match is accepted.
+			% One resolved key of a dry run result, '' if absent
 			i = find(strcmp({r.keys.key}, sName), 1);
-			if isempty(i), i = find(startsWith({r.keys.key}, sName), 1); end
 			if isempty(i), v = ''; else, v = r.keys(i).value; end
 		end
 	end
@@ -32,34 +46,102 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 	methods (Test)
 		function version(tc)
 			v = das3.version;
-			tc.verifyTrue(ischar(v.das3mex) && ~isempty(v.das3mex));
+			tc.verifyTrue(ischar(v.das3mat) && ~isempty(v.das3mat));
 			tc.verifyTrue(ischar(v.das2C) && ~isempty(v.das2C));
 		end
 
-		function seeds(tc)
-			l = das3.seeds;
-			tc.verifyTrue(iscellstr(l) && ~isempty(l));
-			tc.verifyTrue(startsWith(l{1}, 'https://'));
-		end
-
 		function configRoundTrip(tc)
-			s = das3.config('timeout', 3, 'quiet', true, 'loglevel', 'info', ...
-				'mount', 'https://example.org/a.json=site:/x/a', ...
-				'mount', {'https://example.org/b.json', 'site:/x/b'});
+			s = das3.config('timeout', 3, 'quiet', false, 'loglevel', 'info', 'agent', 'tester/1');
 			tc.verifyEqual(s.timeout, 3);
-			tc.verifyTrue(s.quiet);
+			tc.verifyFalse(s.quiet);
 			tc.verifyEqual(s.loglevel, 'info');
-			tc.verifyEqual(size(s.mounts), [2 2]);
-			tc.verifyEqual(s.mounts{2,2}, 'site:/x/b');
-			s = das3.config('mounts', {});
-			tc.verifyEmpty(s.mounts);
+			tc.verifyEqual(s.agent, 'tester/1');
+			tc.verifyEqual(s.userdir, tc.sTmp);
+
+			% The cache is on, in the spot the das programs share under the
+			% user directory, and can be moved, switched off and put back
+			tc.verifyEqual(s.cache, fullfile(tc.sTmp, 'cache', 'nodes'));
+			s = das3.config('cache', 'none');
+			tc.verifyEqual(s.cache, 'none');
+			s = das3.config('cache', fullfile(tc.sTmp, 'elsewhere'), 'fresh', true);
+			tc.verifyEqual(s.cache, fullfile(tc.sTmp, 'elsewhere'));
+			tc.verifyTrue(s.fresh);
+			s = das3.config('cache', 'default', 'fresh', false);
+			tc.verifyEqual(s.cache, fullfile(tc.sTmp, 'cache', 'nodes'));
+			tc.verifyFalse(s.fresh);
+
+			% A setting not named is not touched
+			s = das3.config('quiet', true);
+			tc.verifyEqual(s.timeout, 3);
+			tc.verifyEqual(s.agent, 'tester/1');
+
 			s = das3.config('reset');
 			tc.verifyEqual(s.timeout, 10);
 			tc.verifyFalse(s.quiet);
+			tc.verifyTrue(startsWith(s.agent, 'das3mat/'));
+			tc.verifyNotEqual(s.userdir, tc.sTmp);
 		end
 
 		function badSetting(tc)
 			tc.verifyError(@() das3.config('nonsense', 1), 'das3:argcheck');
+			tc.verifyError(@() das3.config('loglevel', 'loud'), 'das3:argcheck');
+			tc.verifyError(@() das3.config('timeout', -1), 'das3:argcheck');
+			% A bad value leaves the others in the same call unapplied
+			tc.verifyError(@() das3.config('timeout', 77, 'loglevel', 'loud'), 'das3:argcheck');
+			tc.verifyEqual(das3.config().timeout, 10);
+		end
+
+		function seedDefault(tc)
+			s = das3.seed;
+			tc.verifyEmpty(s.url);
+			tc.verifyEmpty(s.uri);
+			tc.verifyTrue(iscellstr(s.builtin) && ~isempty(s.builtin));
+			tc.verifyTrue(startsWith(s.builtin{1}, 'https://'));
+		end
+
+		function seedForms(tc)
+			% Nothing is fetched by setting a seed, so the das catalog forms
+			% can be checked offline
+			s = das3.seed('site:/uiowa');
+			tc.verifyEmpty(s.url);
+			tc.verifyEqual(s.uri, 'tag:das2.org,2012:site:/uiowa');
+
+			sFile = fullfile(tc.sFixDir, 'geomagcoords.json');
+			s = das3.seed(sFile);
+			tc.verifyEqual(s.url, sFile);
+			tc.verifyEmpty(s.uri);
+
+			s = das3.seed('example.org/cat/root.json');
+			tc.verifyEqual(s.url, 'https://example.org/cat/root.json');
+
+			s = das3.seed(sFile, 'test:/a/b');
+			tc.verifyEqual(s.uri, 'tag:das2.org,2012:test:/a/b');
+
+			s = das3.seed('default');
+			tc.verifyEmpty(s.url);
+			tc.verifyEmpty(s.uri);
+
+			% A location where a name belongs
+			tc.verifyError(@() das3.seed(sFile, 'https://example.org/x'), 'das3:argcheck');
+		end
+
+		function mounts(tc)
+			tc.verifyEmpty(das3.mounts);
+			sFile = fullfile(tc.sFixDir, 'geomagcoords.json');
+			das3.mount(sFile, 'site:/x/a');
+			m = das3.mount('https://example.org/b.json', 'tag:example.org,2026:b');
+			tc.verifyEqual(numel(m), 2);
+			tc.verifyEqual(m(1).url, sFile);
+			tc.verifyEqual(m(1).uri, 'tag:das2.org,2012:site:/x/a');
+			tc.verifyEqual(m(2).uri, 'tag:example.org,2026:b');
+
+			% By name, shorthand included, and by location
+			m = das3.unmount('site:/x/a');
+			tc.verifyEqual(numel(m), 1);
+			das3.unmount('https://example.org/b.json');
+			tc.verifyEmpty(das3.mounts);
+			tc.verifyError(@() das3.unmount('site:/x/a'), 'das3:argcheck');
+			tc.verifyError(@() das3.mount('not a location', 'site:/x'), 'das3:argcheck');
 		end
 
 		function seedSourceSet(tc)
@@ -67,115 +149,234 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			% named in it is loaded from the network, so only the parent's
 			% listing is checked here
 			sUri = 'site:/uiowa/tracers/tracers-2/spice/geomagcoords';
-			das3.config('start', [fullfile(tc.sFixDir, 'geomagcoords.json') '=' sUri]);
+			sFull = ['tag:das2.org,2012:' sUri];
+			das3.seed(fullfile(tc.sFixDir, 'geomagcoords.json'), sUri);
 			n = das3.node('');
 			tc.verifyEqual(n.type, 'SourceSet');
+			tc.verifyEqual(n.uri, sFull);
+			tc.verifyEmpty(n.name);        % a seed has no parent to name it
+			tc.verifyEqual(n.label, 'GeomagCoords');
 			tc.verifyTrue(n.iscatalog);
-			tc.verifyTrue(any(strcmp({n.children.name}, 'flex')));
 			iFlex = find(strcmp({n.children.name}, 'flex'), 1);
+			tc.verifyNotEmpty(iFlex);
+			tc.verifyEqual(n.children(iFlex).uri, [sFull '/flex']);
+			tc.verifyTrue(n.children(iFlex).loadable);
 			tc.verifyTrue(any(strcmp(n.children(iFlex).provides, 'application/vnd.das.stream')));
+
+			% The same node by its full name, short and long
+			tc.verifyEqual(das3.node(sUri).uri, sFull);
+			tc.verifyEqual(das3.node(sFull).uri, sFull);
 		end
 
-		function rootFunction(tc)
-			% das3.root with a file: sticky, shown, and cleared by 'default'
-			sFile = fullfile(tc.sFixDir, 'geomagcoords.json');
-			r = das3.root(sFile);
-			tc.verifyEqual(r, sFile);
-			tc.verifyEqual(das3.root, sFile);
-			n = das3.node('');
+		function mountedFile(tc)
+			% A file mounted on the das catalog resolves without the catalog
+			% being walked, the mount is asked first
+			sUri = 'site:/uiowa/tracers/tracers-2/spice/geomagcoords';
+			das3.mount(fullfile(tc.sFixDir, 'geomagcoords.json'), sUri);
+			n = das3.node(sUri);
 			tc.verifyEqual(n.type, 'SourceSet');
-			r = das3.root(sFile, 'as', 'site:/uiowa/tracers/tracers-2/spice/geomagcoords');
-			tc.verifyTrue(endsWith(r, '=site:/uiowa/tracers/tracers-2/spice/geomagcoords'));
-			r = das3.root('default');
-			tc.verifyTrue(startsWith(r, 'https://'));
-			tc.verifyEmpty(das3.config().start);
 		end
 
-		function rootSourceFile(tc)
+		function sourceFromFile(tc)
 			% A source node file as a root: no URI, but the form is all there
 			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
-			das3.config('start', sFile);
+			das3.seed(sFile);
+			n = das3.node('');
+			tc.verifyTrue(n.issource);
+			tc.verifyEmpty(n.uri);
+			tc.verifyEqual(n.url, sFile);
+
 			s = das3.source('');
-			tc.verifyEqual(s.name, 'Das2/2.2 Source');
+			tc.verifyEqual(s.name, 'Das2 Source');
+			tc.verifyEqual(s.version, '0.7');
+			tc.verifyEmpty(s.uri);
 			tc.verifyTrue(s.authrequired);
+			tc.verifyEqual(s.authrealm, 'Juno Magnetospheric Working Group');
 			tc.verifyEqual(numel(s.examples), 9);
-			tc.verifyTrue(any(strcmp({s.coords.key}, 'coords.time.minimum')));
-			tc.verifyTrue(any(strcmp({s.options.key}, 'options.b')));
+			tc.verifyEqual(s.examples(1).label, 'Perijove 16');
+			tc.verifyEqual(s.examples(9).label, 'Earth Flyby');
+			tc.verifyEqual(s.mime, 'application/vnd.das2.das2stream');
+			tc.verifyEqual(numel(s.servers), 2);
 			tc.verifyTrue(startsWith(s.servers{1}, 'https://jupiter.physics.uiowa.edu/das/server'));
+
+			iMin = find(strcmp({s.coords.key}, 'coords.time.min'), 1);
+			tc.verifyNotEmpty(iMin);
+			tc.verifyTrue(s.coords(iMin).required);
+			tc.verifyEmpty(s.coords(iMin).default);
+			tc.verifyFalse(s.coords(iMin).multi);
+			tc.verifyEqual(s.coords(iMin).count, [1 1]);
+
+			iType = find(strcmp({s.options.key}, 'options.type'), 1);
+			tc.verifyNotEmpty(iType);
+			tc.verifyEqual(s.options(iType).values, {'B', 'BINT', 'BUNC', 'EINT', 'EUNC', 'XMAS'});
+
+			% An example's keys reproduce it
+			r0 = das3.get('', 'example', 0, 'dryrun', true);
+			r1 = das3.get('', s.examples(1).keys{:}, 'dryrun', true);
+			k = @das3test.OfflineTest.key;
+			tc.verifyEqual(k(r1, 'coords.time.min'), k(r0, 'coords.time.min'));
+			tc.verifyEqual(k(r1, 'coords.time.max'), k(r0, 'coords.time.max'));
+
+			% Printing is not checked for content, only that it runs
+			sTxt = evalc('das3.node('''')');
+			tc.verifyTrue(contains(sTxt, 'Perijove 16'));
+			sTxt = evalc('das3.source('''', ''all'', true)');
+			tc.verifyTrue(contains(sTxt, 'formats:'));
 		end
 
 		function dryRunFromFile(tc)
-			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
-			das3.config('start', sFile, 'quiet', true);
+			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
 
 			% Example 0 by default, then the key spellings reqargs produces
 			k = @das3test.OfflineTest.key;
-			r = das3.query('', 'dryrun', true);
+			r = das3.get('', 'dryrun', true);
 			tc.verifyTrue(r.ok);
+			tc.verifyEmpty(r.why);
 			tc.verifyEqual(r.label, 'Perijove 16');
-			tc.verifyEqual(k(r, 'coords.time.min'), '2018-10-02T11:00');
+			tc.verifyEqual(k(r, 'coords.time.min'), '2018-10-28T21:00');
 			tc.verifyEqual(r.mime, 'application/vnd.das2.das2stream');
 			tc.verifyTrue(all(strcmp({r.keys.verdict}, 'ok')));
 
 			% A range shortcut expands into derived entries for min and max
-			r = das3.query('', 'time', {'2021-02-21', datetime(2021, 2, 22)}, 'b', 'dryrun', true);
+			r = das3.get('', 'time', {'2021-02-21', datetime(2021, 2, 22)}, 'keep_spikes', 'dryrun', true);
 			tc.verifyTrue(r.ok);
 			tc.verifyEqual(k(r, 'time'), '2021-02-21,2021-02-22T00:00:00.000');
 			tc.verifyEqual(k(r, 'coords.time.min'), '2021-02-21');
 			tc.verifyEqual(k(r, 'coords.time.max'), '2021-02-22T00:00:00.000');
-			tc.verifyEqual(k(r, 'b'), 'true');
-			i = find(startsWith({r.keys.key}, 'coords.time.min'), 1);
+			tc.verifyEqual(k(r, 'keep_spikes'), 'true');
+			i = find(strcmp({r.keys.key}, 'coords.time.min'), 1);
 			tc.verifyTrue(r.keys(i).derived);
 
-			r = das3.query('', 'time.min', '2021-02-21', 'time.max', '2021-02-22', ...
-				'time.res', 60, 'dryrun', true);
+			r = das3.get('', 'time.min', '2021-02-21', 'time.max', '2021-02-22', ...
+				'time.res', 60, 'type', 'B', 'dryrun', true);
 			tc.verifyTrue(r.ok);
 			tc.verifyEqual(k(r, 'time.res'), '60');
+			tc.verifyEqual(k(r, 'type'), 'B');
 
-			r = das3.query('', 'time', {'2021-02-21', '2021-02-22'}, 'raw', {'params', '--80khz'}, ...
+			r = das3.get('', 'time', {'2021-02-21', '2021-02-22'}, 'raw', {'params', '--80khz'}, ...
 				'dryrun', true);
 			tc.verifyTrue(r.ok);
 			tc.verifyEqual(numel(r.raw), 1);
 			tc.verifyEqual(r.raw(1).value, '--80khz');
 
-			r = das3.query('', 'example', 8, 'dryrun', true);
+			r = das3.get('', 'example', 8, 'dryrun', true);
 			tc.verifyEqual(r.label, 'Earth Flyby');
 			tc.verifyFalse(startsWith(k(r, 'coords.time.min'), '2018-10'));
+
+			sTxt = evalc('das3.show(r)');
+			tc.verifyTrue(contains(sTxt, 'Earth Flyby'));
 		end
 
 		function badKey(tc)
 			% A dry run reports bad keys with reasons instead of raising
-			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
-			das3.config('start', sFile, 'quiet', true);
-			r = das3.query('', 'tiem', '2021', 'dryrun', true);
+			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
+			r = das3.get('', 'time', '2021-02-21', 'tiem', '2021', 'dryrun', true);
 			tc.verifyFalse(r.ok);
+			tc.verifyTrue(contains(r.why, 'tiem'));
 			i = find(strcmp({r.keys.key}, 'tiem'), 1);
 			tc.verifyEqual(r.keys(i).verdict, 'bad');
 			tc.verifyTrue(contains(r.keys(i).why, 'tiem'));
 
-			r = das3.query('', 'nonsense', 'dryrun', true);
+			% A value outside an enumeration
+			r = das3.get('', 'time', '2021-02-21', 'type', 'Q', 'dryrun', true);
 			tc.verifyFalse(r.ok);
+			tc.verifyTrue(contains(r.why, 'type'));
 
-			% A required key with no default left empty is reported too.  The
-			% Juno node defaults its time bounds, the TRACERS one does not.
-			das3.config('start', fullfile(tc.sFixDir, 'geomagcoords_flex.json'), 'quiet', true);
-			r = das3.query('', 'time.inter', 60, 'dryrun', true);
+			% A required key with no default, left unset, is reported too,
+			% so that a form can mark a box the user never touched
+			r = das3.get('', 'type', 'B', 'dryrun', true);
 			tc.verifyFalse(r.ok);
 			i = find(strcmp({r.keys.key}, 'coords.time.min'), 1);
 			tc.verifyNotEmpty(i);
 			tc.verifyEqual(r.keys(i).verdict, 'bad');
+			tc.verifyTrue(contains(r.keys(i).why, 'required'));
+
+			das3.seed(fullfile(tc.sFixDir, 'geomagcoords_flex.json'));
+			r = das3.get('', 'time.inter', 60, 'dryrun', true);
+			tc.verifyFalse(r.ok);
+			tc.verifyNotEmpty(r.why);
+
+			% No such example is not a matter of keys, there is no
+			% requisition to report on
+			tc.verifyError(@() das3.get('', 'example', 99, 'dryrun', true), 'das3:query');
 		end
 
 		function noMemoryResultsYet(tc)
-			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
-			das3.config('start', sFile, 'quiet', true);
-			tc.verifyError(@() das3.query(''), 'das3:notimp');
+			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
+			tc.verifyError(@() das3.get(''), 'das3:notimp');
 		end
 
 		function badPath(tc)
-			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
-			das3.config('start', sFile, 'quiet', true);
+			das3.seed(fullfile(tc.sFixDir, 'geomagcoords.json'), ...
+				'site:/uiowa/tracers/tracers-2/spice/geomagcoords');
 			tc.verifyError(@() das3.node('does/not/exist'), 'das3:node');
+			% A separator on the end is not part of a name, and das2C says so
+			try
+				das3.node('site:/uiowa/tracers/tracers-2/spice/geomagcoords/');
+				tc.verifyFail('expected das3:node');
+			catch e
+				tc.verifyEqual(e.identifier, 'das3:node');
+				tc.verifyTrue(contains(e.message, 'separator'));
+			end
+			das3.seed(fullfile(tc.sFixDir, 'no_such_file.json'));
+			tc.verifyError(@() das3.node(''), 'das3:node');
+		end
+
+		function logins(tc)
+			% Logins are per source and found through its node.  Nothing
+			% here reaches a server, so nothing can be saved, which is the
+			% point: a login is written down once a server has taken it.
+			sKeyFile = fullfile(tc.sTmp, 'servers');
+			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
+			tc.verifyEmpty(das3.logins);
+
+			das3.login('', 'someone', 'not-a-real-password');
+			l = das3.logins;
+			tc.verifyEqual(numel(l), 2);          % one per server of the source
+			tc.verifyEqual(l(1).server, 'https://jupiter.physics.uiowa.edu/das/server');
+			tc.verifyEqual(l(1).dataset, 'Juno/WAV/Survey');
+			tc.verifyEqual(l(1).scheme, 'basic');
+			tc.verifyEqual(l(1).user, 'someone');
+			tc.verifyFalse(l(1).rejected);
+			tc.verifyFalse(l(1).saved);
+			tc.verifyFalse(isfile(sKeyFile));
+
+			% Again replaces, it does not add
+			das3.login('', 'someone-else', 'x');
+			l = das3.logins;
+			tc.verifyEqual(numel(l), 2);
+			tc.verifyEqual(l(2).user, 'someone-else');
+
+			% One by its listing, the rest by path
+			tc.verifyEqual(das3.logout(l(1)), 1);
+			tc.verifyEqual(numel(das3.logins), 1);
+			tc.verifyEqual(das3.logout(''), 1);
+			tc.verifyEmpty(das3.logins);
+			tc.verifyEqual(das3.logout(''), 0);
+
+			tc.verifyError(@() das3.login('', 'a:b', 'x'), 'das3:argcheck');
+			tc.verifyEmpty(das3.logins);
+		end
+
+		function loginsSurviveReset(tc)
+			% What is in the key file comes back in a new session.  Saving
+			% needs a server's word, so the file is written here the only
+			% other way it is: by forgetting one of two logins.
+			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
+			das3.login('', 'someone', 'not-a-real-password');
+			l = das3.logins;
+			tc.verifyEqual(das3.logout(l(2)), 1);
+			tc.verifyTrue(isfile(fullfile(tc.sTmp, 'servers')));
+
+			das3.config('reset');
+			das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false);
+			l = das3.logins;
+			tc.verifyEqual(numel(l), 1);
+			tc.verifyEqual(l(1).user, 'someone');
+			tc.verifyTrue(l(1).saved);
+
+			tc.verifyEqual(das3.logout(l), 1);
+			tc.verifyEmpty(das3.logins);
 		end
 	end
 end

@@ -1,18 +1,18 @@
 /* Copyright (C) 2026 Chris Piker <chris-piker@uiowa.edu>
  *
- * This file is part of das3mex, a MATLAB binding for the das2C library.
+ * This file is part of das3mat, a MATLAB binding for the das2C library.
  *
- * das3mex is free software; you can redistribute it and/or modify it under
+ * das3mat is free software; you can redistribute it and/or modify it under
  * the terms of the GNU Lesser General Public License version 2.1 as published
  * by the Free Software Foundation.
  *
- * das3mex is distributed in the hope that it will be useful, but WITHOUT ANY
+ * das3mat is distributed in the hope that it will be useful, but WITHOUT ANY
  * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
  * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for
  * more details.
  *
  * You should have received a copy of the GNU Lesser General Public License
- * version 2.1 along with das3mex; if not, see <http://www.gnu.org/licenses/>.
+ * version 2.1 along with das3mat; if not, see <http://www.gnu.org/licenses/>.
  */
 
 /* Shared declarations for the das3mex MEX gateway.
@@ -20,8 +20,8 @@
  * das3mex is the ONE mex file behind the +das3 package.  The pure MATLAB
  * functions in +das3 call das3mex('command', ...) and never touch das2C
  * objects.  Everything that persists between calls (the catalog session,
- * credentials, settings) is static in das3mex.c and reached through the
- * accessors below.
+ * its logins, the settings) is static in the C files and reached through
+ * the accessors below.
  */
 
 #ifndef _das3mex_h_
@@ -36,10 +36,9 @@
 #include <das3/source.h>
 #include <das3/req.h>
 #include <das3/http.h>
-#include <das3/credentials.h>
+#include <das3/creds.h>
 
-#define DAS3MEX_VERSION "0.1.0"
-#define DAS3MEX_AGENT   "das3mex/" DAS3MEX_VERSION
+#define DAS3MAT_VERSION "0.1.0"
 
 /* MATLAB error identifiers.  One per failure class so scripts can catch
  * them by prefix (das3:*) or by kind. */
@@ -51,42 +50,63 @@
 #define ERRID_IO     "das3:io"
 #define ERRID_INTERN "das3:internal"
 
+/* The identifier das2C's own warnings are issued under, so that
+ * warning('off', 'das3:lib') silences the library and nothing else */
+#define WARNID_LIB   "das3:lib"
+
 /* What this binding can read: das3 streams, binary or text, and das2
  * streams, which the builder up-converts.  Asked for one at a time in
  * this order, the first type any source provides settles it, then
  * anything, which is still downloadable to disk.  Same policy as
- * das_fetch.  The das3 names are the family settled on 2026-10-31:
- * application/vnd.das.stream (binary packets), text/vnd.das.stream (all
- * UTF-8), and application/vnd.das.doc+xml for the single-document form,
- * which is left out here until the builder reads it. */
+ * das_fetch. */
 #define DEF_ACCEPT_DAS3_BIN  "application/vnd.das.stream"
 #define DEF_ACCEPT_DAS3_TEXT "text/vnd.das.stream"
 #define DEF_ACCEPT_DAS2_BIN  "application/vnd.das2.das2stream"
 #define DEF_ACCEPT_DAS2_TEXT "text/vnd.das2.das2stream"
 
-#define DAS3MEX_MAX_MOUNTS 16
 #define DAS3MEX_MAX_KIDS   32
 #define DAS3MEX_URL_SZ   4096
+#define DAS3MEX_PATH_SZ  1024
 
 /* ************************************************************************* */
-/* das3mex.c: session, errors, small mx helpers */
+/* das3mex.c: session, settings, errors, small mx helpers */
 
-/* The catalog session, built on first use after any settings change.
- * NULL only if construction failed, which has already been reported. */
+/* The catalog session, made on first use and kept until 'reset' or until
+ * MATLAB unloads the mex.  Never NULL, a failure to make one is raised. */
 DasCat* das3mex_cat(void);
 
-/* Settings that are not catalog policy */
+/* Settings that are not held by the catalog session */
 float das3mex_timeout(void);
 bool  das3mex_quiet(void);
+bool  das3mex_mayPrompt(void);
 
-/* Raise a MATLAB error carrying the last das2C error text.  Never returns.
- * Free anything you own before calling this, mexErrMsgIdAndTxt longjmps
- * out of the mex function. */
+/* Raise a MATLAB error.  Neither returns.
+ *
+ * Free anything you own first: mexErrMsgIdAndTxt leaves the mex function
+ * without unwinding C frames.  Use these and not mexErrMsgIdAndTxt, they
+ * hand over the das2C warnings queued during the call before the error
+ * ends it.
+ *
+ * das3mex_raise() carries the text of the errors das2C logged during this
+ * call, after sContext if that is given.  das3mex_fail() says only what it
+ * is told. */
 void das3mex_raise(const char* sId, const char* sContext);
+void das3mex_fail(const char* sId, const char* sFmt, ...);
 
-/* The last error level message the das2C log handler saw, or the saved
- * das_error() text, or "" */
+/* The error text das2C logged since the call began or the last clear, ""
+ * if none.  Several errors are joined by newlines. */
 const char* das3mex_lastErr(void);
+void das3mex_clearErr(void);
+
+/* Queue a warning for the end of the call, as das2C's own are */
+void das3mex_warn(const char* sFmt, ...);
+
+/* Spell out das3mat's one shorthand: a leading "site:" or "test:" is short
+ * for "tag:das2.org,2012:site:" and so on, as in das3py.  das2C takes
+ * names as written, so every catalog name on its way in passes through
+ * here.  Locations (URLs, files) and all other names come back unchanged.
+ * Returns false if the result does not fit. */
+bool das3mex_fullName(const char* sIn, char* sOut, size_t uLen);
 
 /* mxCreateString that tolerates NULL (-> "") */
 mxArray* mx_str(const char* s);
@@ -107,7 +127,12 @@ double mx_fieldNum(const mxArray* pS, const char* sField, double rDef);
 bool   mx_fieldBool(const mxArray* pS, const char* sField, bool bDef);
 
 /* ************************************************************************* */
-/* mx_src.c: catalog nodes, sources, requisitions, URLs, downloads */
+/* mx_src.c: catalog nodes, sources, requisitions, downloads */
+
+/* Resolve a path to a source, stepping into a collection if needed.  The
+ * caller frees the result with del_DasSrc().  Never NULL, a path that
+ * leads to no source is raised as das3:node. */
+DasSrc* mxsrc_pick(const char* sPath, const char* sAccept);
 
 /* das3mex('node', path) */
 mxArray* mxsrc_node(const char* sPath);
@@ -119,9 +144,51 @@ mxArray* mxsrc_source(const char* sPath, const char* sAccept);
  * contacting the server */
 mxArray* mxsrc_explain(const char* sPath, const mxArray* pKeys, const mxArray* pOpts);
 
-/* das3mex('query', path, keys, opts, outfile): run it, body to a file */
-mxArray* mxsrc_query(
+/* das3mex('get', path, keys, opts, outfile): run it, body to a file */
+mxArray* mxsrc_get(
 	const char* sPath, const mxArray* pKeys, const mxArray* pOpts, const char* sOut
 );
+
+/* Forget which servers failed, part of 'reset' */
+void mxsrc_reset(void);
+
+/* ************************************************************************* */
+/* mx_cred.c: logins */
+
+/* The session's prompt, a dasfn_prompt.  Asks through MATLAB. */
+bool mxcred_prompt(
+	void* pUser, const char* sServer, const char* sRealm, const char* sDataset,
+	const char* sMessage, char* sUser, size_t uUserSz, char* sPass,
+	size_t uPassSz
+);
+
+/* A new gateway call is starting */
+void mxcred_begin(void);
+
+/* The gateway call is over.  Logins the user typed at a prompt during it
+ * are saved if the call worked and the server did not refuse them. */
+void mxcred_settle(bool bOk);
+
+/* Would a request to this URL carry a login from das3.login that no server
+ * has yet been seen to take?  If so the caller sends the request with no
+ * logins first, to learn whether the server asks for one at all. */
+bool mxcred_waiting(const char* sUrl);
+
+/* The server at this URL asked for a login and then answered with data.
+ * The waiting logins that apply to it are saved. */
+void mxcred_accepted(const char* sUrl);
+
+/* Forget the logins waiting to be proven, part of 'reset' */
+void mxcred_reset(void);
+
+/* das3mex('login', path, user, pass) -> number of servers it was set for */
+mxArray* mxcred_login(const char* sPath, const char* sUser, const char* sPass);
+
+/* das3mex('logins') -> struct array */
+mxArray* mxcred_logins(void);
+
+/* das3mex('logout', path) or das3mex('logout', server, realm, dataset)
+ * -> number of logins forgotten.  sRealm NULL selects the first form. */
+mxArray* mxcred_logout(const char* sPathOrServer, const char* sRealm, const char* sDataset);
 
 #endif /* _das3mex_h_ */

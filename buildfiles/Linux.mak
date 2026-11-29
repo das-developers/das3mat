@@ -1,5 +1,5 @@
 ##############################################################################
-# das3mex on Linux.  Included by the top level Makefile, which picks this
+# das3mat on Linux.  Included by the top level Makefile, which picks this
 # file by uname.  See the Makefile for the targets.
 #
 # Override MATLAB_ROOT if the guess below is wrong, i.e.
@@ -24,24 +24,26 @@ endif
 
 ##############################################################################
 # das2C, a submodule built in place.  SPICE and CDF programs are not needed
-# by the binding; leaving them out skips two large downloads.
+# by the binding; leaving them out skips two large downloads.  DFT=no leaves
+# out das2C's spectral code and with it FFTW, a GPL library this LGPL mex
+# should not carry; MATLAB has its own fft.
 
 DAS2C:=deps/das2C
 DAS2C_BD:=$(DAS2C)/build.$(N_ARCH)
 DAS2C_LIB:=$(DAS2C_BD)/libdas3.a
-DAS2C_OPTS:=SPICE=no CDF=no N_ARCH=$(N_ARCH)
+DAS2C_OPTS:=SPICE=no CDF=no DFT=no N_ARCH=$(N_ARCH)
 
 # Shared libraries libdas3.a needs.  MATLAB ships its own copies of some of
 # these (libexpat, libssl, libcrypto); so far the system ones load alongside
 # without conflict, see co_notes.
-DAS2C_LINK:=-lfftw3 -lexpat -lssl -lcrypto -lz -lpthread -lm
+DAS2C_LINK:=-lexpat -lssl -lcrypto -lz -lpthread -lm
 
 ##############################################################################
 # The mex file
 
 PKG:=+das3
 MEXOUT:=$(PKG)/private/das3mex.$(MEXEXT)
-SRCS:=src/das3mex.c src/mx_src.c
+SRCS:=src/das3mex.c src/mx_src.c src/mx_cred.c
 HDRS:=src/das3mex.h
 
 MEXFLAGS:=CFLAGS='$$CFLAGS -std=c99 -Wall -Wno-unused-function -Wno-format-truncation -Wno-stringop-truncation' -I$(DAS2C) -Isrc

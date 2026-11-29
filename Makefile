@@ -1,5 +1,5 @@
 ##############################################################################
-# das3mex: MATLAB bindings for das2C
+# das3mat: MATLAB bindings for das2C
 #
 #   make                 build deps/das2C then +das3/private/das3mex.<mexext>
 #   make test            offline and network unit tests via matlab -batch

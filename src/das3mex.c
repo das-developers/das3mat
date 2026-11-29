@@ -1,136 +1,186 @@
 /* Copyright (C) 2026 Chris Piker <chris-piker@uiowa.edu>
  *
- * This file is part of das3mex, a MATLAB binding for the das2C library.
+ * This file is part of das3mat, a MATLAB binding for the das2C library.
  *
- * das3mex is free software; you can redistribute it and/or modify it under
+ * das3mat is free software; you can redistribute it and/or modify it under
  * the terms of the GNU Lesser General Public License version 2.1 as published
  * by the Free Software Foundation.
  *
- * das3mex is distributed in the hope that it will be useful, but WITHOUT ANY
+ * das3mat is distributed in the hope that it will be useful, but WITHOUT ANY
  * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
  * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for
  * more details.
  *
  * You should have received a copy of the GNU Lesser General Public License
- * version 2.1 along with das3mex; if not, see <http://www.gnu.org/licenses/>.
+ * version 2.1 along with das3mat; if not, see <http://www.gnu.org/licenses/>.
  */
 
 /* das3mex: the gateway.
  *
  *   das3mex('version')                       -> struct
  *   das3mex('config')                        -> settings struct
- *   das3mex('config', settings)              -> apply settings
+ *   das3mex('config', settings)              -> apply the fields given
  *   das3mex('reset')                         -> drop the session
- *   das3mex('seeds')                         -> cellstr
+ *   das3mex('seed')                          -> struct: url, uri, builtin
+ *   das3mex('seed', url, uri)                -> set it, '' for neither
+ *   das3mex('mount', url, uri)               -> mounts
+ *   das3mex('unmount', urlOrUri)             -> mounts
+ *   das3mex('mounts')                        -> struct array: url, uri
  *   das3mex('node', path)                    -> node struct
  *   das3mex('source', path, accept)          -> source struct
  *   das3mex('explain', path, keys, opts)     -> struct, no network
- *   das3mex('query', path, keys, opts, outfile) -> struct
- *   das3mex('cred', 'add', server, realm, dataset, user, pass)
- *   das3mex('cred', 'load', file)            -> count
- *   das3mex('cred', 'save', file)            -> count
+ *   das3mex('get', path, keys, opts, outfile) -> struct
+ *   das3mex('login', path, user, pass)       -> count
+ *   das3mex('logins')                        -> struct array
+ *   das3mex('logout', path)                  -> count
+ *   das3mex('logout', server, realm, dataset) -> count
  *
- * Why one session: a DasCat remembers every node it loaded and the
- * credentials every request should carry.  Those have to outlive a single
- * call, so they are statics here and the +das3 functions stay stateless.
- * The session is rebuilt lazily after a settings change because DasCat
- * policy (prefix, seed, mounts) freezes on the first resolve.
+ * Why one session: a DasCat remembers every node it loaded, where paths
+ * start, and the logins every request should carry.  Those have to outlive
+ * a single call, so the session is a static here and the +das3 functions
+ * stay stateless.  It is made on first use and changed in place: the seed,
+ * the mounts, the agent and the cache settings are the DasCat's own, set
+ * through it and read back from it, so there is no second copy here to
+ * drift.  Only 'reset' and a new user directory replace it.
  *
  * Why no mexLock: 'clear mex' is the developer's reset button.  Losing the
- * node cache costs one HTTP round trip per catalog level, nothing more,
- * and credentials loaded from ~/.das/servers come back on their own.
+ * loaded nodes costs one cache read per catalog level, and logins the
+ * servers have accepted are in the key file and come back on their own.
  */
 
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <ctype.h>
+#include <stdarg.h>
+#include <math.h>
 
 #include "das3mex.h"
 
 /* ************************************************************************* */
-/* Settings, the state the session is built from */
+/* State */
 
+/* The settings DasCat does not hold */
 typedef struct {
-	char  sStart[DAS3MEX_URL_SZ];   /* -r: prefix, URL, file or URL=URI, "" default */
-	char* aMountUrl[DAS3MEX_MAX_MOUNTS];
-	char* aMountUri[DAS3MEX_MAX_MOUNTS];
-	size_t uMounts;
-	char  sCache[1024];             /* "" default dir, "none" disables */
-	bool  bFresh;                   /* ignore cached nodes */
-	char  sAgent[128];
 	float rTimeout;
 	bool  bQuiet;
 	bool  bPrompt;                  /* may ask MATLAB for a password */
 	int   nLogLevel;
-} das3mex_settings;
+} das3mex_knobs;
 
-static das3mex_settings g_set;
-static bool g_bSetInit = false;
+static das3mex_knobs g_knob;
+static bool g_bKnobInit = false;
 
-/* The session proper.  A DasCat owns its credential manager and deletes it,
- * so credentials added by das3.login are kept here too and re-added when the
- * session is rebuilt. */
 static DasCat* g_pCat = NULL;
-static bool    g_bDirty = true;   /* settings changed since g_pCat was built */
-
-#define MAX_LOGIN 32
-static das_credential g_aLogin[MAX_LOGIN];
-static size_t g_uLogin = 0;
-
-static char g_sLastErr[2048] = {'\0'};
 static bool g_bInit = false;
+
+/* das2C keeps no copy of its messages, so the hook does: errors for the
+ * MATLAB error that follows a failed call, warnings for the end of the
+ * call.  See onLog(). */
+static char g_sLastErr[2048] = {'\0'};
+
+#define WARN_Q 8
+static char g_aWarn[WARN_Q][DASLOG_MSG_SZ];
+static size_t g_uWarnHead = 0;     /* next one out */
+static size_t g_uWarn = 0;         /* how many are waiting */
+static size_t g_uWarnLost = 0;     /* arrived with the queue full */
 
 /* ************************************************************************* */
 /* Logging and errors */
 
-/* das2C log lines go to the command window at the level das2C gives them.
- * Warnings use MATLAB's warning channel so they stand out; error text is
- * kept so the mex error that follows can quote it.  Timestamps are off,
- * this is an interactive session not a server log. */
-static void logHandler(int nLevel, const char* sMsg, bool bPrnTime)
+static void queueWarn(const char* sMsg)
 {
-	if(nLevel >= DASLOG_ERROR){
-		/* Errors accumulate within one call: a requisition with three bad
-		   keys reports all three in the MATLAB error, not just the last */
-		size_t uHave = strlen(g_sLastErr);
-		if((uHave > 0) && (uHave + 1 < sizeof(g_sLastErr))) g_sLastErr[uHave++] = '\n';
-		strncpy(g_sLastErr + uHave, sMsg, sizeof(g_sLastErr) - uHave - 1);
-		g_sLastErr[sizeof(g_sLastErr) - 1] = '\0';
-		/* Not printed here: the MATLAB error that follows quotes it.  A
-		   caller that recovers instead (alternate server) prints it itself. */
-		return;
-	}
-	if(nLevel >= DASLOG_WARN){
-		if(!g_set.bQuiet) mexWarnMsgIdAndTxt("das3:lib", "%s", sMsg);
-		return;
-	}
-	mexPrintf("das3: %s\n", sMsg);
+	if(g_uWarn >= WARN_Q){ ++g_uWarnLost; return; }
+	char* sSlot = g_aWarn[(g_uWarnHead + g_uWarn) % WARN_Q];
+	snprintf(sSlot, DASLOG_MSG_SZ, "%s", sMsg);
+	++g_uWarn;
 }
 
-const char* das3mex_lastErr(void)
+/* The das2C log hook.
+ *
+ * A hook may not leave by any road but return, and mexWarnMsgIdAndTxt can:
+ * 'dbstop if warning', or a warning the user has turned into an error,
+ * would unwind through das2C with its log lock held.  So warnings wait in
+ * a queue and are issued once das2C has returned, see flushWarn().  Errors
+ * are kept for the MATLAB error the caller is about to raise; several in
+ * one call are joined, a requisition with three bad keys reports all
+ * three.  Info and below print at once, which is the point of asking for
+ * them: someone watching a slow catalog walk at 'debug' wants each request
+ * as it goes out, not all of them after it comes back. */
+static void onLog(const DasLogMsg* pMsg, void* pUser)
 {
-	if(g_sLastErr[0] != '\0') return g_sLastErr;
-	das_error_msg* pMsg = das_get_error();
-	if((pMsg != NULL) && (pMsg->message != NULL) && (pMsg->message[0] != '\0'))
-		return pMsg->message;
-	return "";
+	(void)pUser;
+	if(pMsg->level >= DASLOG_ERROR){
+		size_t uHave = strlen(g_sLastErr);
+		if((uHave > 0) && (uHave + 1 < sizeof(g_sLastErr))) g_sLastErr[uHave++] = '\n';
+		snprintf(g_sLastErr + uHave, sizeof(g_sLastErr) - uHave, "%s", pMsg->msg);
+		return;
+	}
+	if(pMsg->level >= DASLOG_WARN){
+		queueWarn(pMsg->msg);
+		return;
+	}
+	mexPrintf("das3: %s\n", pMsg->msg);
+}
+
+/* Hand the queued warnings to MATLAB.  Each comes off the queue before it
+ * is issued since the call may not come back, see onLog(). */
+static void flushWarn(void)
+{
+	char sMsg[DASLOG_MSG_SZ];
+	while(g_uWarn > 0){
+		snprintf(sMsg, sizeof(sMsg), "%s", g_aWarn[g_uWarnHead]);
+		g_uWarnHead = (g_uWarnHead + 1) % WARN_Q;
+		--g_uWarn;
+		mexWarnMsgIdAndTxt(WARNID_LIB, "%s", sMsg);
+	}
+	if(g_uWarnLost > 0){
+		size_t uLost = g_uWarnLost;
+		g_uWarnLost = 0;
+		mexWarnMsgIdAndTxt(WARNID_LIB, "%d more warnings from das2C were not kept", (int)uLost);
+	}
+}
+
+void das3mex_warn(const char* sFmt, ...)
+{
+	char sMsg[DASLOG_MSG_SZ];
+	va_list ap;
+	va_start(ap, sFmt);
+	vsnprintf(sMsg, sizeof(sMsg), sFmt, ap);
+	va_end(ap);
+	queueWarn(sMsg);
+}
+
+const char* das3mex_lastErr(void){ return g_sLastErr; }
+void das3mex_clearErr(void){ g_sLastErr[0] = '\0'; }
+
+/* The way out of every gateway call, by return or by error */
+static void endCall(bool bOk)
+{
+	mxcred_settle(bOk);
+	flushWarn();
+}
+
+void das3mex_fail(const char* sId, const char* sFmt, ...)
+{
+	char sMsg[2400];
+	va_list ap;
+	va_start(ap, sFmt);
+	vsnprintf(sMsg, sizeof(sMsg), sFmt, ap);
+	va_end(ap);
+	g_sLastErr[0] = '\0';
+	endCall(false);
+	mexErrMsgIdAndTxt(sId, "%s", sMsg);
 }
 
 void das3mex_raise(const char* sId, const char* sContext)
 {
-	/* Copy first: mexErrMsgIdAndTxt does not return and the static buffer
-	   should be clean for the next call */
-	char sMsg[2300];
-	const char* sErr = das3mex_lastErr();
-	if((sErr[0] != '\0') && (sContext != NULL) && (sContext[0] != '\0'))
-		snprintf(sMsg, sizeof(sMsg), "%s: %s", sContext, sErr);
-	else if(sErr[0] != '\0')
-		snprintf(sMsg, sizeof(sMsg), "%s", sErr);
-	else
-		snprintf(sMsg, sizeof(sMsg), "%s", sContext ? sContext : "das2C call failed");
-	g_sLastErr[0] = '\0';
-	mexErrMsgIdAndTxt(sId, "%s", sMsg);
+	bool bContext = (sContext != NULL) && (sContext[0] != '\0');
+	/* Copied out first, das3mex_fail() clears the buffer */
+	char sErr[sizeof(g_sLastErr)];
+	snprintf(sErr, sizeof(sErr), "%s", g_sLastErr);
+	if((sErr[0] != '\0') && bContext) das3mex_fail(sId, "%s: %s", sContext, sErr);
+	if(sErr[0] != '\0') das3mex_fail(sId, "%s", sErr);
+	das3mex_fail(sId, "%s", bContext ? sContext : "das2C call failed");
 }
 
 /* ************************************************************************* */
@@ -182,67 +232,68 @@ bool mx_cellStr(const mxArray* pCell, size_t i, char* sBuf, size_t uLen)
 	return mx_toStr(mxGetCell(pCell, i), sBuf, uLen);
 }
 
+/* A field that is there and not empty, else NULL */
+static const mxArray* fieldOf(const mxArray* pS, const char* sField)
+{
+	if((pS == NULL) || !mxIsStruct(pS)) return NULL;
+	const mxArray* pF = mxGetField(pS, 0, sField);
+	return ((pF == NULL) || mxIsEmpty(pF)) ? NULL : pF;
+}
+
 bool mx_fieldStr(const mxArray* pS, const char* sField, char* sBuf, size_t uLen)
 {
 	sBuf[0] = '\0';
-	if((pS == NULL) || !mxIsStruct(pS)) return false;
-	const mxArray* pF = mxGetField(pS, 0, sField);
-	if((pF == NULL) || mxIsEmpty(pF)) return false;
-	return mx_toStr(pF, sBuf, uLen);
+	const mxArray* pF = fieldOf(pS, sField);
+	return (pF == NULL) ? false : mx_toStr(pF, sBuf, uLen);
 }
 
 double mx_fieldNum(const mxArray* pS, const char* sField, double rDef)
 {
-	if((pS == NULL) || !mxIsStruct(pS)) return rDef;
-	const mxArray* pF = mxGetField(pS, 0, sField);
-	if((pF == NULL) || mxIsEmpty(pF) || !mxIsNumeric(pF)) return rDef;
+	const mxArray* pF = fieldOf(pS, sField);
+	if((pF == NULL) || !mxIsNumeric(pF)) return rDef;
 	return mxGetScalar(pF);
 }
 
 bool mx_fieldBool(const mxArray* pS, const char* sField, bool bDef)
 {
-	if((pS == NULL) || !mxIsStruct(pS)) return bDef;
-	const mxArray* pF = mxGetField(pS, 0, sField);
-	if((pF == NULL) || mxIsEmpty(pF)) return bDef;
+	const mxArray* pF = fieldOf(pS, sField);
+	if(pF == NULL) return bDef;
 	if(mxIsLogical(pF)) return mxIsLogicalScalarTrue(pF);
 	if(mxIsNumeric(pF)) return mxGetScalar(pF) != 0.0;
 	return bDef;
 }
 
 /* ************************************************************************* */
-/* Credentials prompt
- *
- * das2C's built in prompt reads the terminal, which MATLAB does not have in
- * desktop mode and shares awkwardly in -nodisplay mode.  So the prompt is
- * delegated to the MATLAB function credprompt (in +das3/private) which can
- * use inputdlg or input as appropriate.  It returns {user, pass} or {} to
- * cancel. */
-static bool mexPrompt(
-	const char* sServer, const char* sRealm, const char* sDataset,
-	const char* sMessage, char* sUser, char* sPassword
-){
-	if(!g_set.bPrompt) return false;
+/* Names */
 
-	mxArray* pIn[4];
-	pIn[0] = mx_str(sServer);
-	pIn[1] = mx_str(sRealm);
-	pIn[2] = mx_str(sDataset);
-	pIn[3] = mx_str(sMessage);
-	mxArray* pOut[2] = {NULL, NULL};
+bool das3mex_fullName(const char* sIn, char* sOut, size_t uLen)
+{
+	bool bShort = (strncmp(sIn, "site:", 5) == 0) || (strncmp(sIn, "test:", 5) == 0);
+	if(!bShort || DasCat_isNodeUrl(sIn))
+		return (size_t)snprintf(sOut, uLen, "%s", sIn) < uLen;
 
-	/* mexCallMATLABWithTrap so a Ctrl-C or an error in the prompt becomes
-	   "no credentials" instead of unwinding through das2C's HTTP code with
-	   a half open socket */
-	mxArray* pErr = mexCallMATLABWithTrap(2, pOut, 4, pIn, "credprompt");
-	for(int i = 0; i < 4; ++i) mxDestroyArray(pIn[i]);
-	if(pErr != NULL){
-		mxDestroyArray(pErr);
-		return false;
-	}
-	bool bOk = mx_toStr(pOut[0], sUser, 128) && mx_toStr(pOut[1], sPassword, 128);
-	if(pOut[0]) mxDestroyArray(pOut[0]);
-	if(pOut[1]) mxDestroyArray(pOut[1]);
-	return bOk && (sUser[0] != '\0');
+	/* "site:/" alone, with nothing after the separator, is how one asks
+	   what the sites are.  das2C is strict here, and rightly: a name does
+	   not end with the separator its children are joined by, so the node
+	   itself is tag:das2.org,2012:site.  Anything longer is passed on as
+	   written and das2C's own message explains a stray separator. */
+	const char* sRest = sIn + 5;
+	if((sRest[0] == '\0') || (strcmp(sRest, "/") == 0))
+		return (size_t)snprintf(sOut, uLen, DASNODE_URI_ROOT "%.4s", sIn) < uLen;
+
+	return (size_t)snprintf(sOut, uLen, DASNODE_URI_ROOT "%s", sIn) < uLen;
+}
+
+/* A path argument as das2C wants it: locations as given, names in full,
+   and NULL for "", which is where paths start */
+static const char* pathArg(const mxArray* p, const char* sCmd, char* sBuf, size_t uLen)
+{
+	char sIn[DAS3MEX_PATH_SZ];
+	if(!mx_toStr(p, sIn, sizeof(sIn)))
+		das3mex_fail(ERRID_ARG, "%s needs a catalog path", sCmd);
+	if(!das3mex_fullName(sIn, sBuf, uLen))
+		das3mex_fail(ERRID_ARG, "Catalog path is too long");
+	return (sBuf[0] != '\0') ? sBuf : NULL;
 }
 
 /* ************************************************************************* */
@@ -250,142 +301,93 @@ static bool mexPrompt(
 
 static void defaults(void)
 {
-	memset(&g_set, 0, sizeof(g_set));
-	strncpy(g_set.sAgent, DAS3MEX_AGENT, sizeof(g_set.sAgent) - 1);
-	g_set.rTimeout = 10.0f;
-	g_set.bPrompt = true;
-	g_set.nLogLevel = DASLOG_WARN;
-	/* Where paths start is NOT read from the environment or preferences,
-	   unlike das_fetch's DASFETCH_START.  A script that sets the root says
-	   so in a line anyone can read; hidden per-user state would make the
-	   same path resolve differently on two machines. */
-	g_bSetInit = true;
+	memset(&g_knob, 0, sizeof(g_knob));
+	g_knob.rTimeout = 10.0f;
+	g_knob.bPrompt = true;
+	g_knob.nLogLevel = DASLOG_WARN;
+	g_bKnobInit = true;
 }
 
 static void dropSession(void)
 {
 	if(g_pCat != NULL){ del_DasCat(g_pCat); g_pCat = NULL; }
-	g_bDirty = true;
+	mxcred_reset();
+	mxsrc_reset();
 }
 
 static void atExit(void)
 {
 	dropSession();
-	das_finish();
+	daslib_finish();
 }
 
-/* The one time library setup.  DASERR_DIS_RET is not optional: the default
+/* The one time library setup.  DASERRDISP_RET is not optional: the default
    disposition calls exit(), which would take MATLAB down with it. */
 static void libInit(void)
 {
 	if(g_bInit) return;
-	if(!g_bSetInit) defaults();
-	das_init("das3mex", DASERR_DIS_RET, 0, g_set.nLogLevel, logHandler);
-	daslog_set_showline(DASLOG_NOTHING);
+	if(!g_bKnobInit) defaults();
+	DasLogHook hook = {onLog, NULL};
+	if(daslib_init("das3mat", DASERRDISP_RET, g_knob.nLogLevel, &hook) != DAS_OKAY)
+		das3mex_raise(ERRID_INTERN, "das2C would not start");
 	mexAtExit(atExit);
 	g_bInit = true;
-}
-
-/* -r START or -m URL=URI in das_fetch's terms.  The split rule is copied
- * from das_fetch.c applyStartArg(): the last '=' divides location from
- * name when what follows is a URI or, with no query string before it, a
- * path.  Returns false after logging. */
-static bool applyStart(DasCat* pCat, const char* sVal, bool bMount, const char* sMountUri)
-{
-	if(bMount){
-		if((sMountUri == NULL) || (sMountUri[0] == '\0')){
-			snprintf(g_sLastErr, sizeof(g_sLastErr), "mount of %s needs a catalog name", sVal);
-			return false;
-		}
-		return DasCat_mount(pCat, sVal, sMountUri) == DAS_OKAY;
-	}
-
-	const char* pEq = strrchr(sVal, '=');
-	const char* sName = (pEq != NULL) ? pEq + 1 : NULL;
-	bool bNamed = false;
-	if((sName != NULL) && (sName[0] != '\0') && !das_isUrlOrFile(sName)){
-		if(das_isUri(sName)) bNamed = true;
-		else bNamed = (memchr(sVal, '?', (size_t)(pEq - sVal)) == NULL);
-	}
-	if(bNamed){
-		char sUrl[DAS3MEX_URL_SZ];
-		size_t uLen = (size_t)(pEq - sVal);
-		if(uLen >= sizeof(sUrl)) uLen = sizeof(sUrl) - 1;
-		memcpy(sUrl, sVal, uLen);
-		sUrl[uLen] = '\0';
-		if(!das_isUrlOrFile(sUrl)){
-			snprintf(g_sLastErr, sizeof(g_sLastErr),
-				"start takes URL=URI, '%s' before the '=' is not a URL or a file", sUrl);
-			return false;
-		}
-		return DasCat_setSeed(pCat, sUrl, sName) == DAS_OKAY;
-	}
-	if(das_isUrlOrFile(sVal)) return DasCat_setSeed(pCat, sVal, NULL) == DAS_OKAY;
-	if(pEq != NULL){
-		snprintf(g_sLastErr, sizeof(g_sLastErr),
-			"start takes URL=URI, and '%s' after the '=' is not a catalog name", sName);
-		return false;
-	}
-	return DasCat_setPrefix(pCat, sVal) == DAS_OKAY;
 }
 
 DasCat* das3mex_cat(void)
 {
 	libInit();
-	if(!g_bDirty && (g_pCat != NULL)) return g_pCat;
-	dropSession();
+	if(g_pCat != NULL) return g_pCat;
 
-	/* Saved credentials first, as das_fetch does, then the ones given this
-	   session which may override a stale saved password */
-	char sCredFile[1024];
-	snprintf(sCredFile, sizeof(sCredFile), "%s" DAS_DSEPS "servers", das_userdir());
-	DasCredMngr* pMgr = new_CredMngr(sCredFile);
-	FILE* pTest = fopen(sCredFile, "r");
-	if(pTest != NULL){
-		fclose(pTest);
-		CredMngr_load(pMgr, NULL, NULL);
+	/* Saved logins, from the key file das_fetch uses, so that one login
+	   serves the command line and MATLAB.  Where paths start is NOT read
+	   from the environment, unlike das_fetch's DASFETCH_SEED: a script
+	   that sets a seed says so in a line anyone can read, and hidden per
+	   user state would make one path resolve differently on two machines. */
+	DasCredMgr* pMgr = new_DasCredMgr();
+	if(pMgr == NULL) das3mex_raise(ERRID_INTERN, "credentials manager");
+	char sStore[DASCRED_STORE_SZ];
+	snprintf(sStore, sizeof(sStore), "%s" DASFS_SEPS "servers", dasfs_userDir());
+	if((DasCredMgr_setStore(pMgr, sStore) != DAS_OKAY) || (DasCredMgr_load(pMgr) < 0)){
+		/* Usually a key file other users can read, which is refused as ssh
+		   refuses such keys.  Not fatal, public data needs no login, but it
+		   must be said or saved logins seem to vanish. */
+		das3mex_warn("Saved logins were not loaded.  %s", g_sLastErr);
+		g_sLastErr[0] = '\0';
 	}
-	for(size_t u = 0; u < g_uLogin; ++u) CredMngr_addCred(pMgr, g_aLogin + u);
-	CredMngr_setPrompt(pMgr, mexPrompt);
+	DasCredMgr_setPrompt(pMgr, mxcred_prompt, NULL);
 
-	DasCat* pCat = new_DasCat(pMgr, g_set.sAgent);
-	if(pCat == NULL){
-		del_CredMngr(pMgr);
-		return NULL;
-	}
-	bool bOk = true;
-	if(g_set.sStart[0] != '\0') bOk = applyStart(pCat, g_set.sStart, false, NULL);
-	for(size_t u = 0; bOk && (u < g_set.uMounts); ++u)
-		bOk = applyStart(pCat, g_set.aMountUrl[u], true, g_set.aMountUri[u]);
-	if(!bOk){
-		del_DasCat(pCat);
-		return NULL;
+	char sAgent[128];
+	snprintf(sAgent, sizeof(sAgent), "das3mat/" DAS3MAT_VERSION " (das2C %s)", daslib_version());
+	g_pCat = new_DasCat(pMgr, sAgent);
+	if(g_pCat == NULL){
+		del_DasCredMgr(pMgr);
+		das3mex_raise(ERRID_INTERN, "catalog session");
 	}
 
-	if(strcmp(g_set.sCache, "none") == 0)
-		DasCat_setCache(pCat, NULL, 0);
-	else if(g_set.sCache[0] != '\0')
-		DasCat_setCache(pCat, g_set.sCache, g_set.bFresh ? 0 : DASCAT_DEF_CACHE_SEC);
-	else if(g_set.bFresh)
-		DasCat_setCache(pCat, DasCat_cacheDir(pCat), 0);
-
-	g_pCat = pCat;
-	g_bDirty = false;
+	/* das2C writes no files unless asked.  This binding asks, for the spot
+	   the das tools share: the second MATLAB session of the day should not
+	   walk the catalog over the network again, nor repeat what das_fetch
+	   fetched a minute ago.  A user directory too long for the cache only
+	   costs speed. */
+	if(DasCat_setCaching(g_pCat, true) != DAS_OKAY){
+		das3mex_warn("Catalog nodes will not be cached on disk.  %s", g_sLastErr);
+		g_sLastErr[0] = '\0';
+	}
 	return g_pCat;
 }
 
-float das3mex_timeout(void){ return g_set.rTimeout; }
-bool  das3mex_quiet(void){ return g_set.bQuiet; }
+float das3mex_timeout(void){ return g_knob.rTimeout; }
+bool  das3mex_quiet(void){ return g_knob.bQuiet; }
+bool  das3mex_mayPrompt(void){ return g_knob.bPrompt; }
 
 /* ************************************************************************* */
 /* Settings as a MATLAB struct, in both directions */
 
-/* das_loglvl_toStr() knows the stream log levels, not the library's, so
-   the names daslog_strlevel() accepts are spelled here */
+/* The names das3.config takes and shows.  daslog_levelToStr() has its own,
+   in capitals, for log lines. */
 static const char* logLevelName(int nLevel)
 {
-	if(nLevel >= DASLOG_NOTHING) return "nothing";
-	if(nLevel >= DASLOG_CRIT) return "crit";
 	if(nLevel >= DASLOG_ERROR) return "error";
 	if(nLevel >= DASLOG_WARN) return "warn";
 	if(nLevel >= DASLOG_INFO) return "info";
@@ -393,250 +395,260 @@ static const char* logLevelName(int nLevel)
 	return "trace";
 }
 
-static const char* g_aSetFields[] = {
-	"start", "mounts", "cache", "fresh", "agent", "timeout", "quiet", "prompt", "loglevel"
-};
-#define N_SET_FIELDS (sizeof(g_aSetFields)/sizeof(g_aSetFields[0]))
-
 static mxArray* settingsToMx(void)
 {
-	mxArray* pS = mx_struct(N_SET_FIELDS, g_aSetFields);
-	mxSetField(pS, 0, "start", mx_str(g_set.sStart));
-
-	mxArray* pMounts = mxCreateCellMatrix(g_set.uMounts, 2);
-	for(size_t u = 0; u < g_set.uMounts; ++u){
-		mxSetCell(pMounts, u, mx_str(g_set.aMountUrl[u]));
-		mxSetCell(pMounts, u + g_set.uMounts, mx_str(g_set.aMountUri[u]));
-	}
-	mxSetField(pS, 0, "mounts", pMounts);
-	mxSetField(pS, 0, "cache", mx_str(g_set.sCache));
-	mxSetField(pS, 0, "fresh", mxCreateLogicalScalar(g_set.bFresh));
-	mxSetField(pS, 0, "agent", mx_str(g_set.sAgent));
-	mxSetField(pS, 0, "timeout", mxCreateDoubleScalar(g_set.rTimeout));
-	mxSetField(pS, 0, "quiet", mxCreateLogicalScalar(g_set.bQuiet));
-	mxSetField(pS, 0, "prompt", mxCreateLogicalScalar(g_set.bPrompt));
-	mxSetField(pS, 0, "loglevel", mx_str(logLevelName(g_set.nLogLevel)));
+	DasCat* pCat = das3mex_cat();
+	const char* aF[] = {
+		"cache", "fresh", "agent", "timeout", "quiet", "prompt", "loglevel", "userdir"
+	};
+	mxArray* pS = mx_struct(sizeof(aF)/sizeof(aF[0]), aF);
+	mxSetField(pS, 0, "cache", mx_str(DasCat_caching(pCat) ? DasCat_cacheDir(pCat) : "none"));
+	mxSetField(pS, 0, "fresh", mxCreateLogicalScalar(DasCat_cacheAge(pCat) <= 0));
+	mxSetField(pS, 0, "agent", mx_str(DasCat_agent(pCat)));
+	mxSetField(pS, 0, "timeout", mxCreateDoubleScalar(g_knob.rTimeout));
+	mxSetField(pS, 0, "quiet", mxCreateLogicalScalar(g_knob.bQuiet));
+	mxSetField(pS, 0, "prompt", mxCreateLogicalScalar(g_knob.bPrompt));
+	mxSetField(pS, 0, "loglevel", mx_str(logLevelName(g_knob.nLogLevel)));
+	mxSetField(pS, 0, "userdir", mx_str(dasfs_userDir()));
 	return pS;
 }
 
-static void clearMounts(void)
-{
-	for(size_t u = 0; u < g_set.uMounts; ++u){
-		free(g_set.aMountUrl[u]);
-		free(g_set.aMountUri[u]);
-	}
-	g_set.uMounts = 0;
-}
-
+/* Apply the fields a settings struct has; those it lacks, or holds empty,
+ * stay as they are.  das3.config sends only what the user named, so a
+ * setting is never rewritten with a value read a moment earlier. */
 static void settingsFromMx(const mxArray* pS)
 {
-	if(!mxIsStruct(pS)) mexErrMsgIdAndTxt(ERRID_ARG, "config takes a settings struct");
-	das3mex_settings old = g_set;   /* compare after, only policy changes dirty the session */
+	if(!mxIsStruct(pS)) das3mex_fail(ERRID_ARG, "config takes a settings struct");
 
-	mx_fieldStr(pS, "start", g_set.sStart, sizeof(g_set.sStart));
-	mx_fieldStr(pS, "cache", g_set.sCache, sizeof(g_set.sCache));
-	g_set.bFresh = mx_fieldBool(pS, "fresh", g_set.bFresh);
-	char sAgent[128];
-	if(mx_fieldStr(pS, "agent", sAgent, sizeof(sAgent)) && (sAgent[0] != '\0'))
-		strncpy(g_set.sAgent, sAgent, sizeof(g_set.sAgent) - 1);
-	g_set.rTimeout = (float)mx_fieldNum(pS, "timeout", g_set.rTimeout);
-	g_set.bQuiet = mx_fieldBool(pS, "quiet", g_set.bQuiet);
-	g_set.bPrompt = mx_fieldBool(pS, "prompt", g_set.bPrompt);
-	char sLvl[32];
-	if(mx_fieldStr(pS, "loglevel", sLvl, sizeof(sLvl)) && (sLvl[0] != '\0')){
-		g_set.nLogLevel = daslog_strlevel(sLvl);
-		daslog_setlevel(g_set.nLogLevel);
+	/* Read and check everything first, so that a bad value leaves the
+	   settings as they were instead of half applied */
+	char sCache[DAS3MEX_PATH_SZ], sUserDir[DAS3MEX_PATH_SZ], sAgent[128], sLvl[32];
+	bool bCache = mx_fieldStr(pS, "cache", sCache, sizeof(sCache));
+	bool bUserDir = mx_fieldStr(pS, "userdir", sUserDir, sizeof(sUserDir));
+	bool bAgent = mx_fieldStr(pS, "agent", sAgent, sizeof(sAgent));
+
+	double rTimeout = mx_fieldNum(pS, "timeout", g_knob.rTimeout);
+	if(!(rTimeout > 0.0) || isinf(rTimeout))
+		das3mex_fail(ERRID_ARG, "timeout takes a number of seconds above zero");
+
+	int nLvl = g_knob.nLogLevel;
+	if(mx_fieldStr(pS, "loglevel", sLvl, sizeof(sLvl))){
+		nLvl = daslog_levelFromStr(sLvl);
+		/* Nothing above 'error': the text of a MATLAB error raised here is
+		   what das2C logged, so hiding its errors would leave every failure
+		   saying nothing */
+		if((nLvl < 0) || (nLvl > DASLOG_ERROR))
+			das3mex_fail(ERRID_ARG, "loglevel takes one of error, warn, info, debug, "
+			             "trace, not '%s'", sLvl);
 	}
 
-	/* Mounts: an N x 2 cellstr, URL then catalog name.  Replaced wholesale,
-	   das3.config does the appending. */
-	const mxArray* pM = mxGetField(pS, 0, "mounts");
-	bool bMountsChanged = false;
-	if((pM != NULL) && mxIsCell(pM)){
-		size_t uRows = mxGetM(pM);
-		if((mxGetN(pM) != 2) && (uRows != 0))
-			mexErrMsgIdAndTxt(ERRID_ARG, "mounts must be an N x 2 cell array of {URL, NAME}");
-		if(uRows > DAS3MEX_MAX_MOUNTS)
-			mexErrMsgIdAndTxt(ERRID_ARG, "at most %d mounts", DAS3MEX_MAX_MOUNTS);
-		char sUrl[DAS3MEX_URL_SZ], sUri[1024];
-		/* Compare before replacing so an unchanged config does not drop the
-		   node cache */
-		bMountsChanged = (uRows != old.uMounts);
-		for(size_t u = 0; !bMountsChanged && (u < uRows); ++u){
-			mx_cellStr(pM, u, sUrl, sizeof(sUrl));
-			mx_cellStr(pM, u + uRows, sUri, sizeof(sUri));
-			if(strcmp(sUrl, old.aMountUrl[u]) || strcmp(sUri, old.aMountUri[u])) bMountsChanged = true;
+	/* A new user directory is a new session: the key file and the default
+	   cache are under it, and a DasCat reads both names once.  First, so
+	   that the other fields land on the session that will be used. */
+	if(bUserDir && (strcmp(sUserDir, dasfs_userDir()) != 0)){
+		libInit();
+		dropSession();
+		dasfs_setUserDir(sUserDir);
+	}
+	DasCat* pCat = das3mex_cat();
+
+	if(bCache){
+		if(strcmp(sCache, "none") == 0){
+			DasCat_setCaching(pCat, false);
 		}
-		if(bMountsChanged){
-			clearMounts();
-			for(size_t u = 0; u < uRows; ++u){
-				mx_cellStr(pM, u, sUrl, sizeof(sUrl));
-				mx_cellStr(pM, u + uRows, sUri, sizeof(sUri));
-				g_set.aMountUrl[u] = strdup(sUrl);
-				g_set.aMountUri[u] = strdup(sUri);
-			}
-			g_set.uMounts = uRows;
+		else{
+			bool bDef = (strcmp(sCache, "default") == 0);
+			if((DasCat_setCacheDir(pCat, bDef ? NULL : sCache) != DAS_OKAY) ||
+			   (DasCat_setCaching(pCat, true) != DAS_OKAY))
+				das3mex_raise(ERRID_ARG, "cache");
 		}
 	}
+	if(fieldOf(pS, "fresh") != NULL)
+		DasCat_setCacheAge(pCat, mx_fieldBool(pS, "fresh", false) ? 0 : DASCAT_NODE_TTL_SEC);
+	if(bAgent) DasCat_setAgent(pCat, sAgent);
 
-	if(bMountsChanged || strcmp(old.sStart, g_set.sStart) || strcmp(old.sCache, g_set.sCache)
-	   || (old.bFresh != g_set.bFresh) || strcmp(old.sAgent, g_set.sAgent))
-		g_bDirty = true;
+	g_knob.rTimeout = (float)rTimeout;
+	g_knob.bQuiet = mx_fieldBool(pS, "quiet", g_knob.bQuiet);
+	g_knob.bPrompt = mx_fieldBool(pS, "prompt", g_knob.bPrompt);
+	if(nLvl != g_knob.nLogLevel){
+		g_knob.nLogLevel = nLvl;
+		daslog_setLevel(nLvl);
+	}
 }
 
 /* ************************************************************************* */
-/* Credentials: das3mex('cred', 'add'|'load'|'save', ...) */
+/* The seed and the mounts.  DasCat holds them, this is only the spelling. */
 
-static mxArray* credCmd(int nIn, const mxArray* pIn[])
+static mxArray* seedToMx(DasCat* pCat)
 {
-	char sSub[16];
-	if((nIn < 2) || !mx_toStr(pIn[1], sSub, sizeof(sSub)))
-		mexErrMsgIdAndTxt(ERRID_ARG, "cred needs a sub-command: add, load or save");
+	const char* aF[] = {"url", "uri", "builtin"};
+	mxArray* pS = mx_struct(3, aF);
+	mxSetField(pS, 0, "url", mx_str(DasCat_seedUrl(pCat)));
+	mxSetField(pS, 0, "uri", mx_str(DasCat_seedUri(pCat)));
 
-	if(strcmp(sSub, "add") == 0){
-		char sServer[DASCRED_SRV_SZ], sRealm[DASCRED_REALM_SZ], sDataset[DASCRED_DSET_SZ];
-		char sUser[128], sPass[128];
-		if((nIn != 7) || !mx_toStr(pIn[2], sServer, sizeof(sServer)) ||
-		   !mx_toStr(pIn[3], sRealm, sizeof(sRealm)) || !mx_toStr(pIn[4], sDataset, sizeof(sDataset)) ||
-		   !mx_toStr(pIn[5], sUser, sizeof(sUser)) || !mx_toStr(pIn[6], sPass, sizeof(sPass)))
-			mexErrMsgIdAndTxt(ERRID_ARG, "cred add takes server, realm, dataset, user, password");
-		if(g_uLogin >= MAX_LOGIN)
-			mexErrMsgIdAndTxt(ERRID_ARG, "at most %d logins per session", MAX_LOGIN);
+	/* Where the root of the das catalog is looked for, mirrors after the
+	   first.  It is what a seed with no url is found through. */
+	size_t uSeeds = 0;
+	const char** psSeeds = DasNode_seedUrls(&uSeeds);
+	mxArray* pC = mxCreateCellMatrix(uSeeds, 1);
+	for(size_t u = 0; u < uSeeds; ++u) mxSetCell(pC, u, mx_str(psSeeds[u]));
+	mxSetField(pS, 0, "builtin", pC);
+	return pS;
+}
 
-		/* das_cred_init wants the base64 hash, CredMngr_addUserPass makes it.
-		   So the live manager builds the credential and a copy is kept here
-		   for the next session rebuild. */
-		DasCat* pCat = das3mex_cat();
-		if(pCat == NULL) das3mex_raise(ERRID_INTERN, "catalog session");
-		DasCredMngr* pMgr = DasCat_credMngr(pCat);
-		const char* sDs = sDataset[0] ? sDataset : NULL;
-		if(CredMngr_addUserPass(pMgr, sServer, sRealm, sDs, sUser, sPass) < 0){
-			memset(sPass, 0, sizeof(sPass));
-			das3mex_raise(ERRID_ARG, "credential rejected");
-		}
-		memset(sPass, 0, sizeof(sPass));
-		das_credential* pCred = CredMngr_getCred(pMgr, sServer, sRealm, sDs, false);
-		if(pCred == NULL) das3mex_raise(ERRID_INTERN, "credential not stored");
-
-		size_t uAt = g_uLogin;
-		for(size_t u = 0; u < g_uLogin; ++u){
-			if((strcmp(g_aLogin[u].sServer, pCred->sServer) == 0) &&
-			   (strcmp(g_aLogin[u].sRealm, pCred->sRealm) == 0) &&
-			   (strcmp(g_aLogin[u].sDataset, pCred->sDataset) == 0)){ uAt = u; break; }
-		}
-		if(uAt == g_uLogin) ++g_uLogin;
-		g_aLogin[uAt] = *pCred;
-		return mxCreateDoubleScalar((double)g_uLogin);
+static mxArray* mountsToMx(DasCat* pCat)
+{
+	size_t uMounts = DasCat_numMounts(pCat);
+	const char* aF[] = {"url", "uri"};
+	mxArray* pA = mxCreateStructMatrix(uMounts, 1, 2, aF);
+	for(size_t u = 0; u < uMounts; ++u){
+		const char* sUrl = NULL;
+		const char* sUri = NULL;
+		DasCat_mountAt(pCat, u, &sUrl, &sUri);
+		mxSetField(pA, u, "url", mx_str(sUrl));
+		mxSetField(pA, u, "uri", mx_str(sUri));
 	}
+	return pA;
+}
 
-	if((strcmp(sSub, "load") == 0) || (strcmp(sSub, "save") == 0)){
-		char sFile[1024] = {'\0'};
-		if(nIn > 2) mx_toStr(pIn[2], sFile, sizeof(sFile));
-		DasCat* pCat = das3mex_cat();
-		if(pCat == NULL) das3mex_raise(ERRID_INTERN, "catalog session");
-		DasCredMngr* pMgr = DasCat_credMngr(pCat);
-		int n = (sSub[0] == 'l') ? CredMngr_load(pMgr, NULL, sFile[0] ? sFile : NULL)
-		                         : CredMngr_save(pMgr, NULL, sFile[0] ? sFile : NULL);
-		if(n < 0) das3mex_raise(ERRID_IO, sSub[0] == 'l' ? "loading credentials" : "saving credentials");
-		return mxCreateDoubleScalar((double)n);
-	}
-
-	mexErrMsgIdAndTxt(ERRID_ARG, "unknown cred sub-command '%s'", sSub);
-	return NULL;
+/* Two text arguments, a location and a name, the name spelled in full */
+static void urlUriArgs(
+	int nIn, const mxArray* pIn[], const char* sCmd, char* sUrl, size_t uUrl,
+	char* sUri, size_t uUri
+){
+	char sName[DAS3MEX_PATH_SZ];
+	if((nIn != 3) || !mx_toStr(pIn[1], sUrl, uUrl) || !mx_toStr(pIn[2], sName, sizeof(sName)))
+		das3mex_fail(ERRID_ARG, "%s takes a location and a catalog name", sCmd);
+	if(!das3mex_fullName(sName, sUri, uUri))
+		das3mex_fail(ERRID_ARG, "Catalog name is too long");
 }
 
 /* ************************************************************************* */
 /* The gateway */
 
-void mexFunction(int nOut, mxArray* pOut[], int nIn, const mxArray* pIn[])
+static mxArray* dispatch(const char* sCmd, int nIn, const mxArray* pIn[])
 {
-	if(!g_bSetInit) defaults();
-	g_sLastErr[0] = '\0';
-
-	char sCmd[32];
-	if((nIn < 1) || !mx_toStr(pIn[0], sCmd, sizeof(sCmd)))
-		mexErrMsgIdAndTxt(ERRID_ARG, "das3mex needs a command string, see +das3 functions");
-	if(nOut > 1)
-		mexErrMsgIdAndTxt(ERRID_ARG, "das3mex returns at most one value");
-
-	char sPath[DAS3MEX_URL_SZ];
-	char sAccept[256];
+	char sPath[DAS3MEX_PATH_SZ];
+	char sUrl[DAS3MEX_URL_SZ];
 
 	if(strcmp(sCmd, "version") == 0){
 		libInit();
-		const char* aF[] = {"das3mex", "das2C"};
+		const char* aF[] = {"das3mat", "das2C"};
 		mxArray* pS = mx_struct(2, aF);
-		mxSetField(pS, 0, "das3mex", mx_str(DAS3MEX_VERSION));
-		mxSetField(pS, 0, "das2C", mx_str(das_version()));
-		pOut[0] = pS;
-		return;
+		mxSetField(pS, 0, "das3mat", mx_str(DAS3MAT_VERSION));
+		mxSetField(pS, 0, "das2C", mx_str(daslib_version()));
+		return pS;
 	}
 
 	if(strcmp(sCmd, "config") == 0){
-		libInit();
 		if(nIn > 1) settingsFromMx(pIn[1]);
-		pOut[0] = settingsToMx();
-		return;
+		return settingsToMx();
 	}
 
 	if(strcmp(sCmd, "reset") == 0){
-		dropSession();
-		clearMounts();
+		if(g_bInit){
+			dropSession();
+			dasfs_setUserDir(NULL);
+		}
 		defaults();
-		if(g_bInit) daslog_setlevel(g_set.nLogLevel);
-		g_uLogin = 0;
-		memset(g_aLogin, 0, sizeof(g_aLogin));
-		pOut[0] = mxCreateLogicalScalar(true);
-		return;
+		if(g_bInit) daslog_setLevel(g_knob.nLogLevel);
+		return mxCreateLogicalScalar(true);
 	}
 
-	if(strcmp(sCmd, "seeds") == 0){
-		size_t uSeeds = 0;
-		const char** psSeeds = das_seed_urls(&uSeeds);
-		mxArray* pC = mxCreateCellMatrix(uSeeds, 1);
-		for(size_t u = 0; u < uSeeds; ++u) mxSetCell(pC, u, mx_str(psSeeds[u]));
-		pOut[0] = pC;
-		return;
+	if(strcmp(sCmd, "seed") == 0){
+		DasCat* pCat = das3mex_cat();
+		if(nIn > 1){
+			urlUriArgs(nIn, pIn, "seed", sUrl, sizeof(sUrl), sPath, sizeof(sPath));
+			/* Nothing is fetched here, so only a malformed argument fails */
+			if(DasCat_setSeed(pCat, sUrl[0] ? sUrl : NULL, sPath[0] ? sPath : NULL) != DAS_OKAY)
+				das3mex_raise(ERRID_ARG, NULL);
+		}
+		return seedToMx(pCat);
 	}
 
-	if(strcmp(sCmd, "cred") == 0){
-		libInit();
-		pOut[0] = credCmd(nIn, pIn);
-		return;
+	if(strcmp(sCmd, "mount") == 0){
+		DasCat* pCat = das3mex_cat();
+		urlUriArgs(nIn, pIn, "mount", sUrl, sizeof(sUrl), sPath, sizeof(sPath));
+		if(DasCat_mount(pCat, sUrl, sPath) != DAS_OKAY) das3mex_raise(ERRID_ARG, NULL);
+		return mountsToMx(pCat);
+	}
+
+	if(strcmp(sCmd, "unmount") == 0){
+		DasCat* pCat = das3mex_cat();
+		if((nIn != 2) || !mx_toStr(pIn[1], sUrl, sizeof(sUrl)) || (sUrl[0] == '\0'))
+			das3mex_fail(ERRID_ARG, "unmount takes the name or the location of a mount");
+		if(!das3mex_fullName(sUrl, sPath, sizeof(sPath)))
+			das3mex_fail(ERRID_ARG, "Catalog name is too long");
+		if(DasCat_unmount(pCat, sPath) != DAS_OKAY) das3mex_raise(ERRID_ARG, NULL);
+		return mountsToMx(pCat);
+	}
+
+	if(strcmp(sCmd, "mounts") == 0) return mountsToMx(das3mex_cat());
+
+	if(strcmp(sCmd, "logins") == 0) return mxcred_logins();
+
+	if(strcmp(sCmd, "logout") == 0){
+		if(nIn == 2)
+			return mxcred_logout(pathArg(pIn[1], sCmd, sPath, sizeof(sPath)), NULL, NULL);
+		char sRealm[DASCRED_REALM_SZ], sDataset[DASCRED_DSET_SZ];
+		if((nIn != 4) || !mx_toStr(pIn[1], sUrl, sizeof(sUrl)) ||
+		   !mx_toStr(pIn[2], sRealm, sizeof(sRealm)) || !mx_toStr(pIn[3], sDataset, sizeof(sDataset)))
+			das3mex_fail(ERRID_ARG, "logout takes a catalog path, or a server, realm and dataset");
+		return mxcred_logout(sUrl, sRealm, sDataset);
 	}
 
 	/* Everything below takes a catalog path second */
-	if((nIn < 2) || !mx_toStr(pIn[1], sPath, sizeof(sPath)))
-		mexErrMsgIdAndTxt(ERRID_ARG, "%s needs a catalog path", sCmd);
-	/* "a/b/" means "a/b", tab completion adds the slash */
-	if(!das_isUrlOrFile(sPath)){
-		size_t u = strlen(sPath);
-		while((u > 1) && (sPath[u-1] == '/') && (sPath[u-2] != ':')) sPath[--u] = '\0';
-	}
+	if(nIn < 2) das3mex_fail(ERRID_ARG, "%s needs a catalog path", sCmd);
+	const char* sWhere = pathArg(pIn[1], sCmd, sPath, sizeof(sPath));
 
-	if(strcmp(sCmd, "node") == 0){
-		/* An empty path is where paths start, as for das_fetch node */
-		pOut[0] = mxsrc_node(sPath[0] ? sPath : NULL);
-		return;
-	}
+	if(strcmp(sCmd, "node") == 0) return mxsrc_node(sWhere);
+
 	if(strcmp(sCmd, "source") == 0){
-		sAccept[0] = '\0';
+		char sAccept[256] = {'\0'};
 		if(nIn > 2) mx_toStr(pIn[2], sAccept, sizeof(sAccept));
-		pOut[0] = mxsrc_source(sPath, sAccept[0] ? sAccept : NULL);
-		return;
-	}
-	if(strcmp(sCmd, "explain") == 0){
-		pOut[0] = mxsrc_explain(sPath, (nIn > 2) ? pIn[2] : NULL, (nIn > 3) ? pIn[3] : NULL);
-		g_sLastErr[0] = '\0';   /* verdicts carry what the check logged */
-		return;
-	}
-	if(strcmp(sCmd, "query") == 0){
-		char sOut[1024];
-		if((nIn < 5) || !mx_toStr(pIn[4], sOut, sizeof(sOut)) || (sOut[0] == '\0'))
-			mexErrMsgIdAndTxt(ERRID_ARG, "query takes path, keys, opts, outfile");
-		pOut[0] = mxsrc_query(sPath, pIn[2], pIn[3], sOut);
-		return;
+		return mxsrc_source(sWhere, sAccept[0] ? sAccept : NULL);
 	}
 
-	mexErrMsgIdAndTxt(ERRID_ARG, "unknown das3mex command '%s'", sCmd);
+	if(strcmp(sCmd, "explain") == 0)
+		return mxsrc_explain(sWhere, (nIn > 2) ? pIn[2] : NULL, (nIn > 3) ? pIn[3] : NULL);
+
+	if(strcmp(sCmd, "get") == 0){
+		char sOut[DAS3MEX_PATH_SZ];
+		if((nIn < 5) || !mx_toStr(pIn[4], sOut, sizeof(sOut)) || (sOut[0] == '\0'))
+			das3mex_fail(ERRID_ARG, "get takes path, keys, opts, outfile");
+		return mxsrc_get(sWhere, pIn[2], pIn[3], sOut);
+	}
+
+	if(strcmp(sCmd, "login") == 0){
+		char sUser[DASCRED_USER_SZ], sPass[DASCRED_PASS_SZ];
+		if((nIn != 4) || !mx_toStr(pIn[2], sUser, sizeof(sUser)) || !mx_toStr(pIn[3], sPass, sizeof(sPass)))
+			das3mex_fail(ERRID_ARG, "login takes path, user, password");
+		mxArray* pRet = mxcred_login(sWhere, sUser, sPass);
+		memset(sPass, 0, sizeof(sPass));
+		return pRet;
+	}
+
+	das3mex_fail(ERRID_ARG, "unknown das3mex command '%s'", sCmd);
+	return NULL;
+}
+
+void mexFunction(int nOut, mxArray* pOut[], int nIn, const mxArray* pIn[])
+{
+	if(!g_bKnobInit) defaults();
+	g_sLastErr[0] = '\0';
+	mxcred_begin();
+
+	char sCmd[32];
+	if((nIn < 1) || !mx_toStr(pIn[0], sCmd, sizeof(sCmd)))
+		das3mex_fail(ERRID_ARG, "das3mex needs a command string, see the +das3 functions");
+	if(nOut > 1)
+		das3mex_fail(ERRID_ARG, "das3mex returns at most one value");
+
+	pOut[0] = dispatch(sCmd, nIn, pIn);
+
+	/* Errors das2C logged on the way to a result that was reached anyway
+	   (a mirror that failed before one answered) were reported where they
+	   happened, or did not matter */
+	g_sLastErr[0] = '\0';
+	endCall(true);
 }

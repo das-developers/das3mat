@@ -4,8 +4,8 @@ function [sUser, sPass] = credprompt(sServer, sRealm, sDataset, sMsg)
 % Returns empty strings when the user cancels.  With a desktop a dialog is
 % used, without one the command window.  Neither hides the password while
 % it is typed: MATLAB has no masked input and the java tricks that provide
-% one are fragile across releases.  Use das3.login beforehand to avoid the
-% prompt in scripts.
+% one are fragile across releases.  das logins are a light gate, not an
+% institutional password, see das3.login.
 
 	sUser = '';
 	sPass = '';
@@ -16,14 +16,17 @@ function [sUser, sPass] = credprompt(sServer, sRealm, sDataset, sMsg)
 	sLine = sprintf('Server: %s', sServer);
 	if ~isempty(sDataset), sLine = sprintf('%s, dataset %s', sLine, sDataset); end
 	if ~isempty(sMsg), sLine = sprintf('%s\n%s', sMsg, sLine); end
+	% People should know a password is about to be written down, and where
+	sKeep = 'Once the server takes it, it is saved for next time (das3.logins lists, das3.logout forgets).';
 
 	if usejava('desktop')
-		answer = inputdlg({[sLine newline 'Username:'], 'Password:'}, sTitle, [1 60; 1 60]);
+		answer = inputdlg({[sLine newline sKeep newline newline 'Username:'], 'Password:'}, ...
+			sTitle, [1 70; 1 70]);
 		if isempty(answer), return; end
 		sUser = strtrim(answer{1});
 		sPass = answer{2};
 	else
-		fprintf('%s\n%s\n', sTitle, sLine);
+		fprintf('%s\n%s\n%s\n', sTitle, sLine, sKeep);
 		sUser = strtrim(input('Username: ', 's'));
 		if isempty(sUser), return; end
 		sPass = input('Password: ', 's');

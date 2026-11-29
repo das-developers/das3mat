@@ -1,348 +1,346 @@
 {
-  "format" : {
-    "default" : {
-      "mime" : "application/vnd.das2.das2stream",
-      "name" : "Das2 Stream"
+  "type" : "HttpStreamSrc",
+  "version" : "0.7",
+  "label" : "Das2 Source",
+  "title" : "Survey Mode Electric or Magnetic Spectral Densities",
+  "contacts" : [
+    {
+      "type" : "scientific",
+      "name" : "Bill Kurth",
+      "email" : "william-kurth@uiowa.edu"
+    },
+    {
+      "type" : "technical",
+      "name" : "Chris Piker",
+      "email" : "chris-piker@uiowa.edu"
+    }
+  ],
+  "protocol" : {
+    "method" : "GET",
+    "baseUrls" : [
+      "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey",
+      "https://planet.physics.uiowa.edu/das/das2Server?server=dataset&dataset=Juno/WAV/Survey"
+    ],
+    "authorization" : {
+      "required" : true,
+      "realm" : "Juno Magnetospheric Working Group"
+    },
+    "httpParams" : {
+      "start_time" : {
+        "required" : true,
+        "type" : "isotime",
+        "comment" : "The inclusive lower bound required of the subset, may be smaller at the server's option"
+      },
+      "end_time" : {
+        "required" : true,
+        "type" : "isotime",
+        "comment" : "The exclusive upper bound required of the subset, may be larger at the server's option"
+      },
+      "resolution" : {
+        "required" : false,
+        "type" : "real",
+        "units" : "s",
+        "comment" : "The coarsest time resolution that the server should return, may be finer at the server's option"
+      },
+      "ascii" : {
+        "required" : false,
+        "type" : "boolean",
+        "comment" : "Output the text variant of a stream type if available"
+      },
+      "params" : {
+        "type" : "FlagSet",
+        "required" : false,
+        "flagSep" : " ",
+        "flags" : {
+          "ascii" : {
+            "value" : "ASCII",
+            "comment" : "If specified, output is in UTF-8 format"
+          },
+          "keep_spikes" : {
+            "value" : "KEEP-SPIKES",
+            "comment" : "If specified single LFR packets with a pre-amp toggle are retained in the output"
+          },
+          "type" : {
+            "prefix" : "",
+            "enum" : [
+              "B",
+              "BINT",
+              "BUNC",
+              "EINT",
+              "EUNC",
+              "XMAS"
+            ],
+            "comment" : "Survey product to output, default is electric spectral density"
+          },
+          "band" : {
+            "prefix" : "",
+            "enum" : [
+              "LFRL",
+              "LFRH",
+              "HFRL",
+              "HFRH"
+            ],
+            "comment" : "Only output one receiver band, default is all bands"
+          }
+        }
+      }
     }
   },
   "interface" : {
-    "coordinates" : {
-      "frequency" : {
-        "name" : "Frequency",
-        "title" : "Y",
-        "units" : {
-          "value" : "Hz"
-        }
-      },
+    "coords" : {
       "time" : {
-        "maximum" : {
-          "set" : {
-            "param" : "end_time",
-            "range" : [
-              "2010-09-01T00:00:00",
-              "now"
-            ],
-            "required" : true
+        "label" : "Time",
+        "props" : {
+          "min" : {
+            "label" : "Minimum",
+            "title" : "Minimum time value to stream",
+            "value" : null,
+            "set" : {
+              "param" : "start_time",
+              "required" : true
+            }
           },
-          "value" : "2018-10-04T11:00"
-        },
-        "minimum" : {
-          "set" : {
-            "param" : "start_time",
-            "range" : [
-              "2010-09-01T00:00:00",
-              "now"
-            ],
-            "required" : true
+          "max" : {
+            "label" : "Maximum",
+            "title" : "Maximum time value to stream",
+            "value" : null,
+            "set" : {
+              "param" : "end_time",
+              "required" : true
+            }
           },
-          "value" : "2018-10-02T11:00"
-        },
-        "name" : "Time",
-        "resolution" : {
-          "set" : {
-            "param" : "resolution",
-            "required" : false
+          "res" : {
+            "label" : "Resolution",
+            "value" : null,
+            "units" : "s",
+            "title" : "Maximum time between output points",
+            "description" : "The server returns data at or better than the given resolution if possible.  Leave unset to get data at intrinsic resolution, without server side averages.",
+            "set" : {
+              "param" : "resolution",
+              "required" : false
+            }
           },
-          "units" : "s",
-          "value" : 86.4
+          "units" : {
+            "value" : "UTC"
+          }
         },
-        "units" : {
-          "value" : "UTC"
+        "validRange" : [
+          "2010-09-01T00:00:00",
+          "now"
+        ]
+      },
+      "frequency" : {
+        "label" : "Frequency",
+        "props" : {
+          "units" : {
+            "value" : "Hz"
+          }
         }
       }
     },
     "data" : {
       "specdens" : {
-        "name" : "Specdens",
-        "title" : "Z",
-        "units" : {
-          "value" : "V**2 m**-2 Hz**-1"
+        "label" : "Specdens",
+        "title" : "Electric Spectral Density",
+        "props" : {
+          "units" : {
+            "value" : "V**2 m**-2 Hz**-1"
+          }
+        }
+      }
+    },
+    "formats" : {
+      "das2" : {
+        "label" : "das2 stream",
+        "mimeTypes" : [
+          "application/vnd.das2.das2stream",
+          "text/vnd.das2.das2stream"
+        ],
+        "props" : {
+          "enabled" : {
+            "type" : "boolean",
+            "xorGroup" : "format",
+            "value" : true
+          },
+          "text" : {
+            "label" : "Text",
+            "title" : "Convert output to UTF-8 text",
+            "type" : "boolean",
+            "value" : false,
+            "set" : {
+              "param" : "ascii",
+              "pval" : "true",
+              "value" : true
+            }
+          }
         }
       }
     },
     "options" : {
-      "ascii" : {
-        "set" : {
-          "flag" : "00",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "If specified, output is in UTF-8 format",
-        "type" : "boolean",
-        "value" : false
-      },
-      "b" : {
-        "set" : {
-          "flag" : "03",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "Only output magnetic data from the low-band of the Low Frequency Receiver",
-        "type" : "boolean",
-        "value" : false
-      },
-      "das2_text" : {
-        "name" : "das2 text",
-        "set" : {
-          "param" : "ascii",
-          "pval" : "true",
-          "value" : true
-        },
-        "title" : "Convert stream to das2 text (utf-8) format",
-        "value" : false
-      },
-      "hfrh" : {
-        "set" : {
-          "flag" : "07",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "Only output data from the frequency down-mixed sections of the High Frequency Receivers",
-        "type" : "boolean",
-        "value" : false
-      },
-      "hfrl" : {
-        "set" : {
-          "flag" : "06",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "Only output data from the baseband of the High Frequency Receivers",
-        "type" : "boolean",
-        "value" : false
-      },
-      "keep-spikes" : {
-        "set" : {
-          "flag" : "01",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "If specified single LFR packets with a pre-amp toggle are retained in the output",
-        "type" : "boolean",
-        "value" : false
-      },
-      "lfrh" : {
-        "set" : {
-          "flag" : "05",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "Only output data from the high-band of the Low Frequency Receiver",
-        "type" : "boolean",
-        "value" : false
-      },
-      "lfrl" : {
-        "set" : {
-          "flag" : "04",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "Only output electric from the low-band of the Low Frequency Receiver",
-        "type" : "boolean",
-        "value" : false
-      },
-      "xmas" : {
-        "set" : {
-          "flag" : "02",
-          "param" : "params",
-          "value" : true
-        },
-        "title" : "If specified only output the Xmas flag",
-        "type" : "boolean",
-        "value" : false
-      }
-    }
-  },
-  "name" : "Das2/2.2 Source",
-  "protocol" : {
-    "authentication" : {
-      "realm" : "Juno Magnetospheric Working Group",
-      "required" : true
-    },
-    "base_urls" : [
-      "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey"
-    ],
-    "convention" : "das2/2.2",
-    "examples" : {
-      "example_00" : {
-        "http_params" : {
-          "end_time" : "2018-10-04T11:00",
-          "resolution" : 86.4,
-          "start_time" : "2018-10-02T11:00"
-        },
-        "name" : "Example 00",
-        "title" : "Perijove 16",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=86.4&end_time=2018-10-04T11%3A00&start_time=2018-10-02T11%3A00"
-      },
-      "example_01" : {
-        "http_params" : {
-          "end_time" : "2018-08-12T15:00",
-          "resolution" : 86.4,
-          "start_time" : "2018-08-10T15:00"
-        },
-        "name" : "Example 01",
-        "title" : "Perijove 15",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=86.4&end_time=2018-08-12T15%3A00&start_time=2018-08-10T15%3A00"
-      },
-      "example_02" : {
-        "http_params" : {
-          "end_time" : "2018-06-20T18:00",
-          "resolution" : 86.4,
-          "start_time" : "2018-06-18T18:00"
-        },
-        "name" : "Example 02",
-        "title" : "Perijove 14",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=86.4&end_time=2018-06-20T18%3A00&start_time=2018-06-18T18%3A00"
-      },
-      "example_03" : {
-        "http_params" : {
-          "end_time" : "2018-04-28T20:00",
-          "resolution" : 86.4,
-          "start_time" : "2018-04-26T20:00"
-        },
-        "name" : "Example 03",
-        "title" : "Perijove 13",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=86.4&end_time=2018-04-28T20%3A00&start_time=2018-04-26T20%3A00"
-      },
-      "example_04" : {
-        "http_params" : {
-          "end_time" : "2018-03-07T00:00",
-          "resolution" : 86.4,
-          "start_time" : "2018-03-05T00:00"
-        },
-        "name" : "Example 04",
-        "title" : "Perijove 12",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=86.4&end_time=2018-03-07T00%3A00&start_time=2018-03-05T00%3A00"
-      },
-      "example_05" : {
-        "http_params" : {
-          "end_time" : "2018-01-13T04:00",
-          "resolution" : 86.4,
-          "start_time" : "2018-01-11T04:00"
-        },
-        "name" : "Example 05",
-        "title" : "Perijove 11",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=86.4&end_time=2018-01-13T04%3A00&start_time=2018-01-11T04%3A00"
-      },
-      "example_15" : {
-        "http_params" : {
-          "end_time" : "2016-177T00:00",
-          "resolution" : 43.2,
-          "start_time" : "2016-176T00:00"
-        },
-        "name" : "Example 15",
-        "title" : "Jupiter Bow Shock",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=43.2&end_time=2016-177T00%3A00&start_time=2016-176T00%3A00"
-      },
-      "example_16" : {
-        "http_params" : {
-          "end_time" : "2016-177T00:00",
-          "params" : "B",
-          "resolution" : 43.2,
-          "start_time" : "2016-176T00:00"
-        },
-        "name" : "Example 16",
-        "title" : "Jupiter Bow Shock, Magnetic",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=43.2&end_time=2016-177T00%3A00&params=B&start_time=2016-176T00%3A00"
-      },
-      "example_98" : {
-        "http_params" : {
-          "end_time" : "2013-10-10",
-          "resolution" : 43.2,
-          "start_time" : "2013-10-09"
-        },
-        "name" : "Example 98",
-        "title" : "Earth Flyby",
-        "url" : "https://jupiter.physics.uiowa.edu/das/server?server=dataset&dataset=Juno/WAV/Survey&resolution=43.2&end_time=2013-10-10&start_time=2013-10-09"
-      }
-    },
-    "http_params" : {
-      "ascii" : {
-        "name" : "UTF-8",
-        "required" : false,
-        "title" : "Insure stream output is readable as UTF-8 text",
-        "type" : "boolean"
-      },
-      "end_time" : {
-        "name" : "Max Time",
-        "required" : true,
-        "title" : "Maximum Time Value to stream",
-        "type" : "isotime"
-      },
-      "params" : {
-        "flag_sep" : " ",
-        "flags" : {
-          "00" : {
-            "name" : "ASCII",
-            "title" : "If specified, output is in UTF-8 format",
-            "value" : "ASCII"
-          },
-          "01" : {
-            "name" : "KEEP-SPIKES",
-            "title" : "If specified single LFR packets with a pre-amp toggle are retained in the output",
-            "value" : "KEEP-SPIKES"
-          },
-          "02" : {
-            "name" : "XMAS",
-            "title" : "If specified only output the Xmas flag",
-            "value" : "XMAS"
-          },
-          "03" : {
-            "name" : "B",
-            "title" : "Only output magnetic data from the low-band of the Low Frequency Receiver",
-            "value" : "B"
-          },
-          "04" : {
-            "name" : "LFRL",
-            "title" : "Only output electric from the low-band of the Low Frequency Receiver",
-            "value" : "LFRL"
-          },
-          "05" : {
-            "name" : "LFRH",
-            "title" : "Only output data from the high-band of the Low Frequency Receiver",
-            "value" : "LFRH"
-          },
-          "06" : {
-            "name" : "HFRL",
-            "title" : "Only output data from the baseband of the High Frequency Receivers",
-            "value" : "HFRL"
-          },
-          "07" : {
-            "name" : "HFRH",
-            "title" : "Only output data from the frequency down-mixed sections of the High Frequency Receivers",
-            "value" : "HFRH"
+      "label" : "Options",
+      "props" : {
+        "ascii" : {
+          "label" : "ascii",
+          "title" : "If specified, output is in UTF-8 format",
+          "type" : "boolean",
+          "value" : false,
+          "set" : {
+            "param" : "params",
+            "flag" : "ascii",
+            "value" : true
           }
         },
-        "required" : false,
-        "title" : "Optional reader arguments",
-        "type" : "flag_set"
-      },
-      "resolution" : {
-        "description" : "The server will return data at or better than the given resolution if possible.  Leave un-specified to get data at intrinsic resolution without server side averages",
-        "name" : "Resolution",
-        "required" : false,
-        "title" : "Maximum resolution between output time points",
-        "type" : "real",
-        "units" : "s"
-      },
-      "start_time" : {
-        "name" : "Min Time",
-        "required" : true,
-        "title" : "Minimum time value to stream",
-        "type" : "isotime"
+        "keep_spikes" : {
+          "label" : "keep_spikes",
+          "title" : "If specified single LFR packets with a pre-amp toggle are retained in the output",
+          "type" : "boolean",
+          "value" : false,
+          "set" : {
+            "param" : "params",
+            "flag" : "keep_spikes",
+            "value" : true
+          }
+        },
+        "type" : {
+          "label" : "type",
+          "title" : "Survey product to output, default is electric spectral density",
+          "type" : "enum",
+          "value" : null,
+          "set" : {
+            "param" : "params",
+            "flag" : "type",
+            "enum" : [
+              {
+                "value" : "B",
+                "title" : "Only output magnetic data from the low-band of the LFR"
+              },
+              {
+                "value" : "BINT",
+                "title" : "Only output magnetic noise from the low-band of the LFR"
+              },
+              {
+                "value" : "BUNC",
+                "title" : "Only output uncorrected magnetic signal + noise from the low-band of the LFR"
+              },
+              {
+                "value" : "EINT",
+                "title" : "Only output electric noise from the low and high bands of the LFR"
+              },
+              {
+                "value" : "EUNC",
+                "title" : "Only output uncorrected electric signal + noise from the low and high bands of the LFR"
+              },
+              {
+                "value" : "XMAS",
+                "title" : "Only output the Xmas flag"
+              }
+            ]
+          }
+        },
+        "band" : {
+          "label" : "band",
+          "title" : "Only output one receiver band, default is all bands",
+          "type" : "enum",
+          "value" : null,
+          "set" : {
+            "param" : "params",
+            "flag" : "band",
+            "enum" : [
+              {
+                "value" : "LFRL",
+                "title" : "Only output data from the low-band of the Low Frequency Receiver"
+              },
+              {
+                "value" : "LFRH",
+                "title" : "Only output data from the high-band of the LFR"
+              },
+              {
+                "value" : "HFRL",
+                "title" : "Only output data from the baseband of the HFRs"
+              },
+              {
+                "value" : "HFRH",
+                "title" : "Only output data from the frequency down-mixed sections of the HFRs"
+              }
+            ]
+          }
+        }
       }
-    }
-  },
-  "tech_contacts" : [
-    {
-      "email" : "chris-piker@uiowa.edu",
-      "name" : "Chris Piker"
-    }
-  ],
-  "title" : "Survey Mode Electric or Magnetic Spectral Densities",
-  "type" : "HttpStreamSrc",
-  "uris" : [
-    "tag:physics.uiowa.edu,2018:das.juno.wav.survey.das2"
-  ],
-  "version" : "0.6"
+    },
+    "examples" : [
+      {
+        "label" : "Perijove 16",
+        "settings" : {
+          "coords/time/props/min" : "2018-10-28T21:00",
+          "coords/time/props/max" : "2018-10-30T21:00",
+          "coords/time/props/res" : 86.4
+        }
+      },
+      {
+        "label" : "Perijove 15",
+        "settings" : {
+          "coords/time/props/min" : "2018-09-06T01:00",
+          "coords/time/props/max" : "2018-09-08T01:00",
+          "coords/time/props/res" : 86.4
+        }
+      },
+      {
+        "label" : "Perijove 14",
+        "settings" : {
+          "coords/time/props/min" : "2018-07-15T05:00",
+          "coords/time/props/max" : "2018-07-17T05:00",
+          "coords/time/props/res" : 86.4
+        }
+      },
+      {
+        "label" : "Perijove 13",
+        "settings" : {
+          "coords/time/props/min" : "2018-05-23T06:00",
+          "coords/time/props/max" : "2018-05-25T06:00",
+          "coords/time/props/res" : 86.4
+        }
+      },
+      {
+        "label" : "Perijove 12",
+        "settings" : {
+          "coords/time/props/min" : "2018-03-31T10:00",
+          "coords/time/props/max" : "2018-04-02T10:00",
+          "coords/time/props/res" : 86.4
+        }
+      },
+      {
+        "label" : "Perijove 11",
+        "settings" : {
+          "coords/time/props/min" : "2018-02-06T14:00",
+          "coords/time/props/max" : "2018-02-08T14:00",
+          "coords/time/props/res" : 86.4
+        }
+      },
+      {
+        "label" : "Jupiter Bow Shock",
+        "settings" : {
+          "coords/time/props/min" : "2016-176T00:00",
+          "coords/time/props/max" : "2016-177T00:00",
+          "coords/time/props/res" : 43.2
+        }
+      },
+      {
+        "label" : "Jupiter Bow Shock, Magnetic",
+        "settings" : {
+          "coords/time/props/min" : "2016-176T00:00",
+          "coords/time/props/max" : "2016-177T00:00",
+          "coords/time/props/res" : 43.2,
+          "options/props/type" : "B"
+        }
+      },
+      {
+        "label" : "Earth Flyby",
+        "settings" : {
+          "coords/time/props/min" : "2013-10-09",
+          "coords/time/props/max" : "2013-10-10",
+          "coords/time/props/res" : 43.2
+        }
+      }
+    ]
+  }
 }

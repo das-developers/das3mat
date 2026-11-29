@@ -5,7 +5,9 @@ function [sSrc] = source(sPath, varargin)
 %   s = das3.source(PATH)            return it as a struct
 %   das3.source(PATH, 'accept', T)   when PATH is a collection, pick the
 %                                    child providing one of the media types
-%                                    in T (char, comma separated, or cellstr)
+%                                    in T (char, comma separated, or cellstr).
+%                                    An item without a '/' matches anywhere
+%                                    in a type, so 'csv' finds text/csv
 %   das3.source(PATH, 'all', true)   also print fixed properties and the
 %                                    formats section
 %
@@ -17,19 +19,21 @@ function [sSrc] = source(sPath, varargin)
 %   authrealm     the HTTP realm it announces, if known
 %   mime          the media type the default query produces
 %   examples      struct array: label, and keys (the KEY=VALUE list that
-%                 reproduces it, usable as das3.query(PATH, keys{:}))
+%                 reproduces it, usable as das3.get(PATH, keys{:}))
 %   coords, data, formats, options
 %                 struct arrays, one row per property, with fields key,
 %                 group, name, type, units, default, required, fixed,
-%                 values (enum choices), min, max (a range), title
+%                 values (enum choices), min, max (a range), multi (true
+%                 for a property that takes a list of values), count (how
+%                 many a list may have, [fewest most]), title
 %
-% Keys are what das3.query takes.  The section prefix may be
+% Keys are what das3.get takes.  The section prefix may be
 % dropped when unambiguous, so 'time.min' for 'coords.time.min', and a
 % coordinate name alone takes a MIN,MAX[,STEP] range:
 %
-%   das3.query(PATH, 'time', {'2021-02-21', '2021-02-22'})
+%   das3.get(PATH, 'time', {'2021-02-21', '2021-02-22'})
 %
-% See also das3.node, das3.query, das3.show
+% See also das3.node, das3.get, das3.show
 
 	p = inputParser;
 	p.addParameter('accept', '', @(x) ischar(x) || isstring(x) || iscellstr(x));

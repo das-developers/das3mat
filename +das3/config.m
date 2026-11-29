@@ -1,36 +1,47 @@
 function [sCfg] = config(varargin)
-% DAS3.CONFIG  Get or change the catalog session settings
+% DAS3.CONFIG  Get or change the settings of the catalog session
 %
 %   das3.config                      print the current settings
 %   s = das3.config                  return them as a struct
 %   das3.config(NAME, VALUE, ...)    change one or more
 %   das3.config('reset')             drop the session, back to defaults
 %
-% Settings (compare the options of the das_fetch program):
+% Settings:
 %
-%   'start'    Where relative paths start.  A catalog URI prefix, the
-%              default is 'tag:das2.org,2012:site:/'; or a URL or file
-%              holding a node which becomes the seed, a root, so nothing
-%              outside it can be reached; or URL=URI to also declare what
-%              catalog name that node stands for.
-%   'mount'    URL=NAME, or {URL, NAME}: the node at URL stands in for NAME
-%              and everything under it, the rest of the catalog is
-%              unchanged.  Appends to the mount list.
-%   'mounts'   An N x 2 cell array replacing the whole mount list, {} to
-%              clear it.
-%   'cache'    Directory for cached catalog nodes, 'none' for no cache, ''
-%              for the default ~/.das/cache/nodes.
-%   'fresh'    true to ignore cached nodes and fetch them again.
-%   'agent'    The HTTP user agent string to send.
 %   'timeout'  Connection timeout in seconds, default 10.
-%   'quiet'    true to suppress informational messages.
-%   'prompt'   false to never ask for a password (a 401 then just fails).
-%   'loglevel' One of 'crit', 'error', 'warn', 'info', 'debug', 'trace'.
-%              Default 'warn'.  'debug' includes the library's own view of
-%              each request.
+%   'quiet'    true to suppress progress messages.
+%   'prompt'   false to never ask for a password; a source that wants a
+%              login nobody gave then fails with das3:auth.  For batch
+%              jobs.
+%   'loglevel' How much of das2C's own log to show: 'error', 'warn',
+%              'info', 'debug' or 'trace'.  Default 'warn'.  'debug'
+%              includes each request as it is made.
+%   'cache'    Directory for saved copies of catalog nodes, 'none' for no
+%              saved copies, 'default' for the one the das programs share,
+%              cache/nodes under 'userdir'.  On by default: walking the
+%              catalog costs a request per level, and saved copies are
+%              what make the second session of the day start fast.
+%   'fresh'    true to check saved copies with their servers even when
+%              under an hour old.  Changed ones are downloaded again, the
+%              rest kept, and an unreachable server leaves the saved copy
+%              in use with a warning.  Nodes already loaded in this
+%              session are not asked about again; das3.config('reset')
+%              lets go of them.
+%   'agent'    The HTTP user agent string to send.
+%   'userdir'  Where das keeps things for you: saved logins and, by
+%              default, the node cache.  Normally .das under your home
+%              directory, shared with das_fetch.  Changing it starts a new
+%              session: nodes loaded so far, the seed, the mounts and any
+%              login not yet saved are let go.
 %
-% Changing start, mounts, cache, fresh or agent discards the nodes loaded
-% so far; the next catalog call reloads what it needs.
+% Where paths start and what is mounted are not settings, see das3.seed
+% and das3.mount.  Warnings from das2C are MATLAB warnings with the
+% identifier das3:lib, so warning('off', 'das3:lib') silences them.
+%
+% 'reset' lets go of everything the session holds: loaded nodes, the seed,
+% the mounts, logins not yet saved, and these settings.
+%
+% See also das3.seed, das3.mount, das3.login
 
 	if (nargin == 1) && (ischar(varargin{1}) || isstring(varargin{1})) ...
 			&& strcmpi(char(varargin{1}), 'reset')
@@ -40,8 +51,8 @@ function [sCfg] = config(varargin)
 		return
 	end
 
-	s = das3mex('config');
 	if nargin == 0
+		s = das3mex('config');
 		if nargout == 0
 			prn(s);
 		else
@@ -53,78 +64,62 @@ function [sCfg] = config(varargin)
 	if mod(nargin, 2) ~= 0
 		error('das3:argcheck', 'das3.config takes NAME, VALUE pairs');
 	end
+
+	% Only the settings named go to the mex file.  Sending back values read
+	% a moment ago would, for one, pin the cache to its old directory when
+	% 'userdir' moves.
+	sNew = struct();
 	for i = 1:2:nargin
 		sName = lower(char(varargin{i}));
 		v = varargin{i+1};
 		switch sName
-		case 'start'
-			s.start = char(v);
-		case 'mount'
-			if iscell(v)
-				if numel(v) ~= 2
-					error('das3:argcheck', 'mount takes {URL, NAME}');
-				end
-				s.mounts(end+1, :) = {char(v{1}), char(v{2})};
-			else
-				v = char(v);
-				iEq = find(v == '=', 1, 'last');
-				if isempty(iEq)
-					error('das3:argcheck', 'mount takes URL=NAME');
-				end
-				s.mounts(end+1, :) = {v(1:iEq-1), v(iEq+1:end)};
-			end
-		case 'mounts'
-			if isempty(v)
-				s.mounts = cell(0, 2);
-			elseif iscell(v) && (size(v, 2) == 2)
-				s.mounts = cellfun(@char, v, 'UniformOutput', false);
-			else
-				error('das3:argcheck', 'mounts takes an N x 2 cell array of {URL, NAME}');
-			end
 		case 'cache'
-			s.cache = char(v);
+			v = char(v);
+			if isempty(v), v = 'default'; end
+			sNew.cache = v;
 		case 'fresh'
-			s.fresh = logical(v);
+			sNew.fresh = flag(sName, v);
 		case 'agent'
-			s.agent = char(v);
+			sNew.agent = char(v);
 		case 'timeout'
-			s.timeout = double(v);
+			if ~(isnumeric(v) && isscalar(v))
+				error('das3:argcheck', 'timeout takes a number of seconds');
+			end
+			sNew.timeout = double(v);
 		case 'quiet'
-			s.quiet = logical(v);
+			sNew.quiet = flag(sName, v);
 		case 'prompt'
-			s.prompt = logical(v);
+			sNew.prompt = flag(sName, v);
 		case 'loglevel'
-			s.loglevel = char(v);
+			sNew.loglevel = char(v);
+		case 'userdir'
+			sNew.userdir = char(v);
 		otherwise
 			error('das3:argcheck', 'Unknown setting ''%s''', sName);
 		end
 	end
-	s = das3mex('config', s);
+	s = das3mex('config', sNew);
 	if nargout > 0
 		sCfg = s;
 	end
 end
 
-function prn(s)
-	fprintf('start:     %s\n', ifempty(s.start, '(default, tag:das2.org,2012:site:/)'));
-	if isempty(s.mounts)
-		fprintf('mounts:    (none)\n');
-	else
-		for i = 1:size(s.mounts, 1)
-			fprintf('mount:     %s = %s\n', s.mounts{i,1}, s.mounts{i,2});
-		end
+function b = flag(sName, v)
+	if ~((islogical(v) || isnumeric(v)) && isscalar(v))
+		error('das3:argcheck', '%s takes true or false', sName);
 	end
-	fprintf('cache:     %s\n', ifempty(s.cache, '(default, ~/.das/cache/nodes)'));
-	fprintf('fresh:     %s\n', tf(s.fresh));
-	fprintf('agent:     %s\n', s.agent);
+	b = logical(v);
+end
+
+function prn(s)
 	fprintf('timeout:   %g s\n', s.timeout);
 	fprintf('quiet:     %s\n', tf(s.quiet));
 	fprintf('prompt:    %s\n', tf(s.prompt));
 	fprintf('loglevel:  %s\n', s.loglevel);
-end
-
-function s = ifempty(s, sDef)
-	if isempty(s), s = sDef; end
+	fprintf('cache:     %s\n', s.cache);
+	fprintf('fresh:     %s\n', tf(s.fresh));
+	fprintf('agent:     %s\n', s.agent);
+	fprintf('userdir:   %s\n', s.userdir);
 end
 
 function s = tf(b)

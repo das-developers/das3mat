@@ -1,9 +1,9 @@
 function show(s)
-% DAS3.SHOW  Print a catalog node, source or query result the readable way
+% DAS3.SHOW  Print a catalog node, source or dry run the readable way
 %
 %   das3.show(das3.node(PATH))
 %   das3.show(das3.source(PATH))
-%   das3.show(das3.query(PATH, ..., 'dryrun', true))
+%   das3.show(das3.get(PATH, ..., 'dryrun', true))
 %
 % The same text das3.node and das3.source print when called with no
 % output, for a struct you already hold.  Unknown structs fall back to
@@ -31,7 +31,11 @@ function prnNode(s)
 	if ~isempty(sVer), sVer = [' ' sVer]; end
 	fprintf('%s%s:  %s\n', s.type, sVer, s.label);
 	if ~isempty(s.title), fprintf('Title:    %s\n', s.title); end
-	fprintf('URI:      %s%s\n', s.uri, s.separator);
+	if isempty(s.uri)
+		fprintf('URI:      (a root, from %s)\n', s.url);
+	else
+		fprintf('URI:      %s\n', s.uri);
+	end
 
 	n = numel(s.children);
 	if n == 0
@@ -40,7 +44,13 @@ function prnNode(s)
 	end
 	wName = max(4, max(cellfun(@length, {s.children.name})));
 	wType = max(4, max(cellfun(@length, {s.children.type})));
-	fprintf('\nChildren (%d):\n\n', n);
+	% The separator is the node's, not part of its name, so it is shown
+	% here, where it is used.  das3.node takes children(i).uri as is.
+	if isempty(s.uri) || isempty(s.separator)
+		fprintf('\nChildren (%d), named in full:\n\n', n);
+	else
+		fprintf('\nChildren (%d), after the separator ''%s'':\n\n', n, s.separator);
+	end
 	bUnsupported = false;
 	for i = 1:n
 		c = s.children(i);
@@ -60,7 +70,11 @@ function prnSource(s, bAll)
 	fprintf('HttpStreamSrc%s:  %s\n', sVer, s.name);
 	if ~isempty(s.title),   fprintf('Title:    %s\n', s.title); end
 	if ~isempty(s.summary), fprintf('Summary:  %s\n', s.summary); end
-	fprintf('URI:      %s\n', s.uri);
+	if isempty(s.uri)
+		fprintf('URI:      (none, read from %s)\n', s.url);
+	else
+		fprintf('URI:      %s\n', s.uri);
+	end
 	if s.authrequired
 		if isempty(s.authrealm)
 			fprintf('Auth:     REQUIRED\n');
@@ -107,7 +121,7 @@ end
 
 function prnSection(sName, t)
 	n = numel(t);
-	lKey = cell(1, n); lReq = cell(1, n); lVals = cell(1, n);
+	lKey = cell(1, n); lReq = cell(1, n); lVals = cell(1, n); lType = cell(1, n);
 	for i = 1:n
 		k = t(i).key;
 		iDot = find(k == '.', 1);
@@ -129,8 +143,15 @@ function prnSection(sName, t)
 			lVals{i} = '';
 		end
 		if length(lVals{i}) > 40, lVals{i} = [lVals{i}(1:37) '...']; end
+		% A list is named for its items, 'key', {'a', 'b'} sets one, and
+		% says how many it takes when the node bounds that
+		lType{i} = t(i).type;
+		if t(i).multi
+			lType{i} = [t(i).type ' list'];
+			lVals{i} = strtrim([lVals{i} ' ' countNote(t(i).count)]);
+		end
 	end
-	lType = {t.type}; lUnits = {t.units}; lDef = {t.default};
+	lUnits = {t.units}; lDef = {t.default};
 	w = [ max(3, max(cellfun(@length, lKey))), max(4, max(cellfun(@length, lType))), ...
 	      max(5, max(cellfun(@length, lUnits))), max(7, max(cellfun(@length, lDef))), ...
 	      max(3, max(cellfun(@length, lReq))), max(6, max(cellfun(@length, lVals))) ];
@@ -146,7 +167,21 @@ function prnSection(sName, t)
 	end
 end
 
-%% Query dry run ---------------------------------------------------------
+function s = countNote(c)
+% How many items a list may have, '' when the node sets no bounds
+	s = '';
+	if isinf(c(2))
+		if c(1) > 1, s = sprintf('(%d or more)', c(1)); end
+	elseif c(1) == c(2)
+		s = sprintf('(%d values)', c(1));
+	elseif c(1) > 1
+		s = sprintf('(%d to %d)', c(1), c(2));
+	else
+		s = sprintf('(up to %d)', c(2));
+	end
+end
+
+%% Dry run ---------------------------------------------------------------
 
 function prnExplain(s)
 	fprintf('Source:   %s\n', s.source);
@@ -155,7 +190,12 @@ function prnExplain(s)
 	if s.ok
 		fprintf('Status:   ok\n');
 	else
-		fprintf('Status:   NOT OK, see the keys marked bad\n');
+		% why is what das2C logged when it refused, a line per problem
+		fprintf('Status:   NOT OK\n');
+		lWhy = strsplit(s.why, newline);
+		for i = 1:numel(lWhy)
+			if ~isempty(lWhy{i}), fprintf('          %s\n', lWhy{i}); end
+		end
 	end
 	if ~isempty(s.keys)
 		w = max(cellfun(@length, {s.keys.key}));

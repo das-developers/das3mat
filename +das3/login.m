@@ -1,36 +1,53 @@
-function login(sServer, sRealm, sUser, sPass, varargin)
-% DAS3.LOGIN  Supply a username and password for a data server
+function login(sPath, sUser, sPass)
+% DAS3.LOGIN  Give the user name and password a data source asks for
 %
-%   das3.login(SERVER, REALM, USER, PASS)
-%   das3.login(SERVER, REALM, USER)           prompts for the password
-%   das3.login(..., 'dataset', NAME)          only for that dataset parameter
-%   das3.login(..., 'save', true)             also write ~/.das/servers
+%   das3.login(PATH)               asks for both
+%   das3.login(PATH, USER)         asks for the password
+%   das3.login(PATH, USER, PASS)   asks nothing, for scripts
 %
-% SERVER is the service URL without query parameters, the way
-% das3.source(PATH).servers lists it.  REALM is the HTTP realm the server
-% announces, shown as authrealm by das3.source, or '' if the server has
-% none.  Credentials live for the MATLAB session.  With 'save' they are
-% written, base64 encoded but not encrypted, to the same file das_fetch
-% reads, so command line and MATLAB use share logins.
+% PATH is the catalog path of the data source, the one das3.get takes.
+% Which servers that means, and there may be several, is looked up in the
+% catalog.
 %
-% Without a login, a source that needs one triggers a prompt the first
-% time it is used, unless das3.config('prompt', false).
+% You rarely need this.  A source that wants a login das3 does not have
+% asks for one the first time it is used, and once the server has taken a
+% login it is saved and not asked for again, in this session or the next.
+% das3.login is for giving one ahead of time: in a script, or with
+% das3.config('prompt', false).
+%
+% A login given here is used at once and saved when a server first takes
+% it.  Saved logins are in the file 'servers' under das3.config's userdir,
+% normally ~/.das/servers, which das_fetch reads too, so the command line
+% and MATLAB share them.  The file is plain text that only you can read,
+% protected the way ssh keys are, not by encryption.
+%
+% das logins are a light gate on pre-release data.  Do not use a password
+% here that guards anything else.  They are sent only over https; a source
+% served over plain http is refused with das3:auth.
+%
+% See also das3.logins, das3.logout, das3.get
 
-	if nargin < 3
-		error('das3:argcheck', 'das3.login needs at least SERVER, REALM and USER');
+	if nargin < 1
+		error('das3:argcheck', 'das3.login needs the catalog path of a data source');
 	end
-	if nargin < 4 || isempty(sPass)
-		sPass = input(sprintf('Password for %s at %s: ', char(sUser), char(sServer)), 's');
-	end
-	p = inputParser;
-	p.addParameter('dataset', '', @(x) ischar(x) || isstring(x));
-	p.addParameter('save', false, @islogical);
-	p.parse(varargin{:});
+	sPath = char(sPath);
+	if nargin < 2, sUser = ''; end
+	if nargin < 3, sPass = ''; end
+	sUser = char(sUser);
+	sPass = char(sPass);
 
-	das3mex('cred', 'add', char(sServer), char(sRealm), char(p.Results.dataset), ...
-		char(sUser), char(sPass));
-	if p.Results.save
-		n = das3mex('cred', 'save', '');
-		fprintf('%d credential(s) saved to %s\n', n, fullfile(getenv('HOME'), '.das', 'servers'));
+	if isempty(sUser) || (nargin < 3)
+		% Resolve first: a typo in the path should not cost a typed password
+		s = das3.source(sPath);
+		sServer = '';
+		if ~isempty(s.servers), sServer = strtok(s.servers{1}, '?'); end
+		if isempty(sUser)
+			[sUser, sPass] = credprompt(sServer, s.authrealm, '', '');
+			if isempty(sUser), return; end
+		else
+			sPass = input(sprintf('Password for %s at %s: ', sUser, sServer), 's');
+		end
 	end
+
+	das3mex('login', sPath, sUser, sPass);
 end
