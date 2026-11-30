@@ -100,6 +100,9 @@ classdef (TestTags = {'offline'}) ReadTest < matlab.unittest.TestCase
 			tc.verifySize(ds.coords.anode.center.values, [1 16]);
 			tc.verifyEqual(ds.coords.anode.center.form.kind, 'vector');
 			tc.verifyEqual(ds.coords.anode.center.values(1), -90);
+			% One anode looks along 0 degrees: in a table sent in the header
+			% a 0 is a value, not fill
+			tc.verifyEqual(ds.coords.anode.center.values(4:6), [-22.5 0 22.5]);
 			tc.verifyEqual(ds.coords.anode.physdim, 'direction');
 			tc.verifyEqual(ds.coords.anode.name, 'anode');
 
