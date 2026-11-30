@@ -7,9 +7,8 @@ protocol.
 
 ## Build
 
-Requires GNU make, a C compiler mex knows about, and the das2C
-dependencies (expat, openssl and zlib development packages). MATLAB
-R2020b or later.
+Requires GNU make, a C compiler mex knows about, curl, perl, and the
+expat and zlib development packages. MATLAB R2020b or later.
 
 ```bash
 git clone --recursive <this repo>
@@ -21,6 +20,10 @@ make MATLAB_ROOT=/opt/MATLAB/R2024a   # if the guess is wrong
 
 das2C is built without its FFT code, so FFTW is not needed and is not
 linked; MATLAB has its own `fft`.
+
+On Linux the first build downloads the OpenSSL source (53 MB) and builds
+it into the mex file, so the file does not depend on the OpenSSL of the
+machine it runs on. `make distclean` does not remove the download.
 
 ## Use
 
@@ -124,4 +127,6 @@ das3mat's own code is under the MIT license, see `LICENSE`. The mex file
 built from it has das2C inside, which is under the GNU Lesser General
 Public License version 2.1, so a built mex file is passed along under the
 LGPL's terms. See `deps/das2C/LICENSE`, and `deps/das2C/THIRD-PARTY.txt`
-for the code das2C itself carries.
+for the code das2C itself carries. A mex file built on Linux also has
+OpenSSL inside, which is under the Apache License 2.0; the build leaves
+its text at `deps/das2C/deps.<arch>/openssl/LICENSE.txt`.

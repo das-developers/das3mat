@@ -9,6 +9,8 @@
 #
 # 2026-10-31  CF 5.1      First version
 # 2026-11-29  CF 5.2, CP  das2C built with DFT=no, FFTW no longer linked
+# 2026-11-30  CF 5.2, CP  das2C built with OPENSSL=source, OpenSSL linked
+#                         statically
 #
 # CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -35,16 +37,31 @@ endif
 # out das2C's spectral code and with it FFTW.  FFTW is under the GPL, and a
 # mex file with it inside would be too, where one without is under das2C's
 # LGPL.  MATLAB has its own fft.
+#
+# OPENSSL=source has das2C download OpenSSL's source, check its sha256 and
+# build static libraries under $(DAS2C_DEPS)/openssl, which go inside the mex
+# file.  A mex file that asked for the build machine's libssl.so.3 would not
+# load where the distribution has another OpenSSL series, and the file is
+# meant to be passed along in a package.  It costs the first build a 53 MB
+# download and a minute or so, and needs curl and perl.
+#
+# das2C's make does not notice a change in these options.  After changing
+# them run make distclean here so that libdas3.a is compiled again.
 
 DAS2C:=deps/das2C
 DAS2C_BD:=$(DAS2C)/build.$(N_ARCH)
+DAS2C_DEPS:=$(DAS2C)/deps.$(N_ARCH)
 DAS2C_LIB:=$(DAS2C_BD)/libdas3.a
-DAS2C_OPTS:=SPICE=no CDF=no DFT=no N_ARCH=$(N_ARCH)
+DAS2C_OPTS:=SPICE=no CDF=no DFT=no OPENSSL=source N_ARCH=$(N_ARCH)
 
-# Shared libraries libdas3.a needs.  MATLAB ships its own copies of some of
-# these (libexpat, libssl, libcrypto); so far the system ones load alongside
-# without conflict, see co_notes.
-DAS2C_LINK:=-lexpat -lssl -lcrypto -lz -lpthread -lm
+# What libdas3.a needs.  The OpenSSL archives are named by path so that no
+# libssl on the search path can stand in, and -ldl follows them because old
+# glibc keeps dlopen() there.  Nothing of OpenSSL shows outside the mex file:
+# mex exports mexFunction alone, so these copies cannot be mistaken for the
+# libssl and libcrypto MATLAB loads for itself.  libexpat and libz are still
+# the system's; their library names are the same on every distribution.
+DAS2C_SSL:=$(DAS2C_DEPS)/openssl/lib/libssl.a $(DAS2C_DEPS)/openssl/lib/libcrypto.a
+DAS2C_LINK:=$(DAS2C_SSL) -ldl -lexpat -lz -lpthread -lm
 
 ##############################################################################
 # The mex file
