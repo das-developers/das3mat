@@ -11,7 +11,8 @@
 /* History
  *
  * 2026-10-31  CF 5.1      First version: catalog nodes and sources as structs
- * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8, adds server failover
+ * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8, adds server failover,
+ *                         get into memory
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -800,8 +801,12 @@ mxArray* mxsrc_get(
 	srcCalled(pSrc, sSrcUri, sizeof(sSrcUri));
 	if(!bQuiet) mexPrintf("das3: getting %s\n", sSrcUri);
 
+	/* No file named means the stream is wanted in memory */
+	bool bMemory = (sOut == NULL) || (sOut[0] == '\0');
+	DasStream* pSd = NULL;
+
 	char sMime[256] = {'\0'};
-	char sMsg[1024] = {'\0'};
+	char sMsg[2048] = {'\0'};
 	int64_t nTotal = 0;
 	int nCode = 0;
 	const char* sErrId = NULL;
@@ -833,6 +838,21 @@ mxArray* mxsrc_get(
 
 		DasXport* pBody = DasHttpResp_takeBody(pRes);
 		del_DasHttpResp(pRes);
+
+		if(bMemory){
+			/* No second server is tried when the body will not parse: the
+			   reader cannot say whether the connection dropped or the stream
+			   is bad, and a bad stream is bad on every mirror */
+			pSd = mxds_readStream(pBody);
+			if(pSd == NULL){
+				sErrId = ERRID_IO;
+				snprintf(sMsg, sizeof(sMsg), "The answer could not be read as a das stream; "
+					"the server calls it '%s'.  %s\n'file', NAME saves an answer as it comes.",
+					sMime[0] ? sMime : "nothing at all", das3mex_lastErr());
+				das3mex_clearErr();
+			}
+			break;
+		}
 
 		/* Opened after the server answers so that a failed request leaves an
 		   existing file alone, and opened again for each try, which
@@ -879,6 +899,16 @@ mxArray* mxsrc_get(
 	if(sErrId != NULL){
 		if(sMsg[0] != '\0') das3mex_fail(sErrId, "%s", sMsg);
 		das3mex_raise(sErrId, NULL);
+	}
+
+	if(bMemory){
+		/* The stream as mxds_toMx() lays it out, and where it came from */
+		mxArray* pTop = mxds_toMx(pSd);
+		mxAddField(pTop, "source");
+		mxSetField(pTop, 0, "source", mx_str(sSrcUri));
+		mxAddField(pTop, "mime");
+		mxSetField(pTop, 0, "mime", mx_str(sMime));
+		return pTop;
 	}
 
 	const char* aF[] = {"source", "file", "mime", "bytes", "status"};

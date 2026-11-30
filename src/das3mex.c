@@ -11,7 +11,8 @@
 /* History
  *
  * 2026-10-31  CF 5.1      First version: the gateway, session and settings
- * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8: seed, mounts, expire
+ * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8: seed, mounts, expire,
+ *                         streams read into memory
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -325,6 +326,7 @@ static void dropSession(void)
 
 static void atExit(void)
 {
+	mxds_begin();
 	dropSession();
 	daslib_finish();
 }
@@ -655,6 +657,31 @@ static mxArray* dispatch(const char* sCmd, int nIn, const mxArray* pIn[])
 		return mxCreateLogicalScalar(true);
 	}
 
+	if(strcmp(sCmd, "read") == 0){
+		libInit();
+		if((nIn != 2) || !mx_toStr(pIn[1], sPath, sizeof(sPath)) || (sPath[0] == '\0'))
+			das3mex_fail(ERRID_ARG, "read takes a file name");
+		return mxds_read(sPath);
+	}
+
+	if(strcmp(sCmd, "tt2k2posix") == 0){
+		libInit();
+		if(nIn != 2) das3mex_fail(ERRID_ARG, "tt2k2posix takes TT2000 times");
+		return mxds_tt2kToPosix(pIn[1]);
+	}
+
+	if(strcmp(sCmd, "str2tt2k") == 0){
+		libInit();
+		if(nIn != 2) das3mex_fail(ERRID_ARG, "str2tt2k takes a cell array of time text");
+		return mxds_strToTt2k(pIn[1]);
+	}
+
+	if(strcmp(sCmd, "posix2tt2k") == 0){
+		libInit();
+		if(nIn != 3) das3mex_fail(ERRID_ARG, "posix2tt2k takes whole seconds and fractions");
+		return mxds_posixToTt2k(pIn[1], pIn[2]);
+	}
+
 	if(strcmp(sCmd, "seed") == 0){
 		DasCat* pCat = das3mex_cat();
 		if(nIn > 1){
@@ -714,7 +741,8 @@ static mxArray* dispatch(const char* sCmd, int nIn, const mxArray* pIn[])
 
 	if(strcmp(sCmd, "get") == 0){
 		char sOut[DAS3MEX_PATH_SZ];
-		if((nIn < 5) || !mx_toStr(pIn[4], sOut, sizeof(sOut)) || (sOut[0] == '\0'))
+		/* An empty file name asks for the stream in memory */
+		if((nIn < 5) || !mx_toStr(pIn[4], sOut, sizeof(sOut)))
 			das3mex_fail(ERRID_ARG, "get takes path, keys, opts, outfile");
 		return mxsrc_get(sWhere, pIn[2], pIn[3], sOut);
 	}
@@ -737,6 +765,7 @@ void mexFunction(int nOut, mxArray* pOut[], int nIn, const mxArray* pIn[])
 	if(!g_bKnobInit) defaults();
 	g_sLastErr[0] = '\0';
 	mxcred_begin();
+	mxds_begin();
 
 	char sCmd[32];
 	if((nIn < 1) || !mx_toStr(pIn[0], sCmd, sizeof(sCmd)))

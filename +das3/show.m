@@ -1,18 +1,27 @@
-function show(s)
-% DAS3.SHOW  Print a catalog node, source or dry run the readable way
+function show(s, hdr)
+% DAS3.SHOW  Print a catalog node, source, dry run or dataset the readable way
 %
 %   das3.show(das3.node(PATH))
 %   das3.show(das3.source(PATH))
 %   das3.show(das3.get(PATH, ..., 'dryrun', true))
+%   das3.show(ds)                    datasets from das3.get or das3.read
+%   das3.show(ds, hdr)               with the stream they came in
 %
-% The same text das3.node and das3.source print when called with no
-% output, for a struct you already hold.  Unknown structs fall back to
-% disp.
+% The same text das3.node, das3.source, das3.get and das3.read print when
+% called with no output, for a struct you already hold.  Unknown structs
+% fall back to disp.
+%
+% For datasets each line is one variable: its role in its dimension, the
+% class and size of its values as MATLAB holds them, and its units.  Sizes
+% read as das3.get describes: a value's components first, then the
+% dataset's indices with the record index last.  A size of 1 marks an
+% index the variable does not depend on, and MATLAB shows none at the end.
 
 % History
 %
 % 2026-10-31  CF 5.1  First version
-% 2026-11-29  CF 5.2  Shows the root, list-valued keys and dry run reasons
+% 2026-11-29  CF 5.2  Shows the root, list-valued keys, dry run reasons,
+%                     datasets
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -20,7 +29,15 @@ function show(s)
 		disp(s);
 		return
 	end
-	if isfield(s, 'children')
+	if nargin > 1
+		prnStream(hdr);
+		prnDatasets(s);
+		return
+	end
+	% A source has coords and data too, its keys; a dataset has a shape
+	if isfield(s, 'coords') && isfield(s, 'data') && isfield(s, 'shape')
+		prnDatasets(s);
+	elseif isfield(s, 'children')
 		prnNode(s);
 	elseif isfield(s, 'examples')
 		prnSource(s, isfield(s, 'showall') && s.showall);
@@ -225,5 +242,93 @@ function prnExplain(s)
 		for i = 1:numel(s.raw)
 			fprintf('  %-*s = %s\n', w, s.raw(i).name, s.raw(i).value);
 		end
+	end
+end
+
+%% Streams and datasets --------------------------------------------------
+
+function prnStream(h)
+	fprintf('%s %s', h.type, h.version);
+	if isfield(h, 'source') && ~isempty(h.source), fprintf(',  %s', h.source); end
+	fprintf('\n');
+	sTitle = das3.prop(h, 'title', '');
+	if ischar(sTitle) && ~isempty(sTitle)
+		fprintf('Title:    %s\n', sTitle);
+	end
+	lProps = {h.props.name};
+	if ~isempty(lProps)
+		fprintf('Props:    %s\n', wrapList(lProps, 68, '          '));
+	end
+end
+
+function prnDatasets(ds)
+	if isempty(ds)
+		fprintf('\nNo datasets.\n');
+		return
+	end
+	for k = 1:numel(ds)
+		d = ds(k);
+		fprintf('\nds(%d)  %s  [%s]', k, d.name, sizeStr(d.shape));
+		if ~isempty(d.plot), fprintf('  plot: %s', d.plot); end
+		fprintf('\n');
+		sTitle = das3.prop(d, 'title', das3.prop(d, 'label', ''));
+		if ischar(sTitle) && ~isempty(sTitle)
+			fprintf('  %s\n', sTitle);
+		end
+		prnDims(d.coords, 'coords');
+		prnDims(d.data, 'data');
+	end
+end
+
+function prnDims(sDims, sKind)
+	lDims = fieldnames(sDims);
+	if isempty(lDims), return; end
+	fprintf('  %s\n', sKind);
+	for i = 1:numel(lDims)
+		dim = sDims.(lDims{i});
+		sLine = sprintf('    %s', lDims{i});
+		if ~strcmp(dim.physdim, lDims{i}), sLine = [sLine sprintf(' (%s)', dim.physdim)]; end %#ok<AGROW>
+		if ~isempty(dim.axis), sLine = [sLine '  axis ' strjoin(dim.axis, ',')]; end %#ok<AGROW>
+		% A coordinate that is not a primary one rides along: a label for
+		% the others, not something the data is laid out over
+		if strcmp(sKind, 'coords') && ~dim.primary, sLine = [sLine '  annotation']; end %#ok<AGROW>
+		fprintf('%s\n', sLine);
+
+		wRole = max(cellfun(@length, [dim.roles {''}]));
+		for j = 1:numel(dim.roles)
+			v = dim.(dim.roles{j});
+			sNote = '';
+			if ~isempty(v.comps)
+				sNote = ['  ' v.form.kind ' ' strjoin(reshape(v.comps, 1, []), ',')];
+			elseif strcmp(v.form.kind, 'complex') && isfield(v.form, 'system')
+				sNote = ['  sent as ' char(string(v.form.system))];
+			elseif ~any(strcmp(v.form.kind, {'', 'linear', 'point'}))
+				sNote = ['  ' v.form.kind];
+			end
+			if isfield(v.form, 'frame') && ~isempty(v.form.frame), sNote = [sNote ' in ' char(string(v.form.frame))]; end %#ok<AGROW>
+			if v.derived, sNote = [sNote '  (made here)']; end %#ok<AGROW>
+			sClass = class(v.values);
+			if ~isreal(v.values), sClass = ['complex ' sClass]; end
+			fprintf('      %-*s  %-7s %-14s %s%s\n', wRole, dim.roles{j}, sClass, ...
+				['[' sizeStr(size(v.values)) ']'], v.units, sNote);
+		end
+	end
+end
+
+function s = sizeStr(n)
+	s = strjoin(arrayfun(@(x) sprintf('%d', x), n, 'UniformOutput', false), 'x');
+end
+
+function s = wrapList(l, nWidth, sIndent)
+	s = '';
+	nLine = 0;
+	for i = 1:numel(l)
+		if (nLine > 0) && (nLine + length(l{i}) + 2 > nWidth)
+			s = [s newline sIndent]; %#ok<AGROW>
+			nLine = 0;
+		end
+		if nLine > 0, s = [s ', ']; nLine = nLine + 2; end %#ok<AGROW>
+		s = [s l{i}]; %#ok<AGROW>
+		nLine = nLine + length(l{i});
 	end
 end

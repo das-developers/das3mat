@@ -332,11 +332,6 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyError(@() das3.get('', 'example', 99, 'dryrun', true), 'das3:query');
 		end
 
-		function noMemoryResultsYet(tc)
-			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
-			tc.verifyError(@() das3.get(''), 'das3:notimp');
-		end
-
 		function badPath(tc)
 			das3.seed(fullfile(tc.sFixDir, 'geomagcoords.json'), ...
 				'site:/uiowa/tracers/tracers-2/spice/geomagcoords');

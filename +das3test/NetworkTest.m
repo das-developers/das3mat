@@ -9,7 +9,8 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 	% History
 	%
 	% 2026-10-31  CF 5.1  First version
-	% 2026-11-29  CF 5.2  Failover and login tests against the live servers
+	% 2026-11-29  CF 5.2  Failover and login tests against the live servers,
+	%                     data into memory
 	%
 	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -55,6 +56,10 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 			% one walks the catalog over the network
 			das3.config('reset');
 			das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false);
+			% Some tests look for a warning from the library, which whoever
+			% runs them may have switched off
+			w = warning('on', 'das3:lib');
+			tc.addTeardown(@() warning(w));
 		end
 	end
 
@@ -150,6 +155,47 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 			tc.verifyError(@() das3.get(tc.PUBLIC, 'no_such_key', 1, 'file', sOut), 'das3:query');
 			d2 = dir(sOut);
 			tc.verifyEqual(d2.bytes, d.bytes);
+		end
+
+		function getToMemory(tc)
+			% The same request, as datasets.  A waveform: time is a
+			% reference per record plus an offset per sample, and the field
+			% a vector at each
+			[ds, hdr] = das3.get(tc.PUBLIC, 'example', 0);
+			tc.verifyEqual(hdr.type, 'das-basic-stream');
+			tc.verifyTrue(endsWith(hdr.source, '/flex'));
+			tc.verifyNotEmpty(hdr.props);
+			tc.verifySize(ds, [1 1]);
+			tc.verifyEqual(ds.rank, 2);
+			nRec = ds.shape(end);      % records are the last dimension
+			tc.verifyGreaterThan(nRec, 0);
+			t = ds.coords.time;
+			tc.verifySize(t.center.values, ds.shape);
+			tc.verifyTrue(t.center.derived);
+			lData = fieldnames(ds.data);
+			v = ds.data.(lData{1}).center;
+			tc.verifySize(v.values, [3 ds.shape]);
+			tc.verifyClass(v.values, 'single');
+			tc.verifyEqual(v.comps, {'x'; 'y'; 'z'});
+			tc.verifyTrue(isdatetime(das3.datetime(t.center.values(1))));
+
+			% With no output it prints
+			sOut = evalc('das3.get(tc.PUBLIC, ''example'', 0)');
+			tc.verifyTrue(contains(sOut, 'ds(1)'));
+
+			% A das2 source comes up in the same layout
+			[ds, hdr] = das3.get(tc.DAS2, 'example', 0, 'time.res', 3600);
+			tc.verifyEqual(hdr.version, '2.2');
+			tc.verifyGreaterThan(numel(ds), 1);
+			tc.verifyEqual(ds(1).rank, 2);
+			% This server spells it Time; coordinates are found in lower case
+			tc.verifyTrue(isfield(ds(1).coords, 'time'));
+			tc.verifyEqual(ds(1).coords.time.name, 'Time');
+			tc.verifyEqual(ds(1).coords.time.physdim, 'time');
+			tc.verifyNotEmpty(das3.prop(hdr, 'title'));
+
+			% A request the source refuses is still an error
+			tc.verifyError(@() das3.get(tc.PUBLIC, 'no_such_key', 1), 'das3:query');
 		end
 
 		function seedByName(tc)

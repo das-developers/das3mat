@@ -11,7 +11,7 @@
 /* History
  *
  * 2026-10-31  CF 5.1  First version
- * 2026-11-29  CF 5.2  Reworked for das2C v3.0.8, adds logins and expire
+ * 2026-11-29  CF 5.2  Reworked for das2C v3.0.8, adds logins, expire, streams
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -38,6 +38,7 @@
 #include <das3/req.h>
 #include <das3/http.h>
 #include <das3/creds.h>
+#include <das3/xport.h>
 
 #define DAS3MAT_VERSION "0.1.0"
 
@@ -145,7 +146,8 @@ mxArray* mxsrc_source(const char* sPath, const char* sAccept);
  * contacting the server */
 mxArray* mxsrc_explain(const char* sPath, const mxArray* pKeys, const mxArray* pOpts);
 
-/* das3mex('get', path, keys, opts, outfile): run it, body to a file */
+/* das3mex('get', path, keys, opts, outfile): run it, body to a file, or
+ * with an empty file name the stream read into memory, see mxds_toMx() */
 mxArray* mxsrc_get(
 	const char* sPath, const mxArray* pKeys, const mxArray* pOpts, const char* sOut
 );
@@ -196,5 +198,32 @@ mxArray* mxcred_logins(void);
 /* das3mex('logout', path) or das3mex('logout', server, realm, dataset)
  * -> number of logins forgotten.  sRealm NULL selects the first form. */
 mxArray* mxcred_logout(const char* sPathOrServer, const char* sRealm, const char* sDataset);
+
+/* ************************************************************************* */
+/* mx_ds.c: streams as MATLAB structs */
+
+/* A new gateway call is starting: free what a call that ended in a MATLAB
+ * error left behind */
+void mxds_begin(void);
+
+/* Read a whole stream.  Takes pX, whatever happens.  NULL after das2C
+ * logged why not. */
+DasStream* mxds_readStream(DasXport* pX);
+
+/* A stream as a struct with fields stream (the header) and datasets (a
+ * struct array).  Takes pSd. */
+mxArray* mxds_toMx(DasStream* pSd);
+
+/* das3mex('read', file) */
+mxArray* mxds_read(const char* sFile);
+
+/* das3mex('tt2k2posix', int64) -> {whole seconds, fraction}, UTC */
+mxArray* mxds_tt2kToPosix(const mxArray* pIn);
+
+/* das3mex('posix2tt2k', whole seconds, fraction) -> int64 */
+mxArray* mxds_posixToTt2k(const mxArray* pSec, const mxArray* pFrac);
+
+/* das3mex('str2tt2k', cellstr) -> int64 */
+mxArray* mxds_strToTt2k(const mxArray* pCell);
 
 #endif /* _das3mex_h_ */

@@ -36,15 +36,18 @@ s = das3.source('site:/uiowa/juno/wav/survey');  % the same as a struct
 das3.show(s)                                     % printed again
 
 sPath = 'site:/uiowa/tracers/tracers-2/l2/msc_bac';
-[hdr, ds] = das3.get(sPath, ...
+[ds, hdr] = das3.get(sPath, ...
    'time', {datetime(2026,6,7,23,50,0), '2026-06-08'} ...
 );      % the data, in memory
 
+das3.show(ds)                                 % what came back
 ds(1).coords.time.center.values               % each dataset has coordinates
 ds(1).coords.time.center.units                % and data, each a physical
 fieldnames(ds(1).data)                        % dimension holding variables
+t = das3.datetime(ds(1).coords.time.center.values);   % times are int64 TT2000
+f = das3.broadcast(ds(1), 'frequency');       % repeated to the dataset's full shape
 
-[hdr, ds] = das3.read('out.d3b');             % the same from a stream on disk
+ds = das3.read('out.d3b');                    % the same from a stream on disk
 
 info = das3.get(sPath, 'time', {'2026-06-07', '2026-06-08'}, ...
    'file', 'out.d3b')                         % or just save what the server sent
@@ -56,6 +59,26 @@ das3.get('site:/uiowa/juno/wav/survey', 'time', {'2021-02-21', '2021-02-22'}, ..
 A stream holds one or more datasets, so `ds` is a struct array.  Everything
 is ordinary MATLAB values once it returns: nothing is left behind in the
 library to be released.
+
+Arrays come in the order the stream sent them, so their indices read
+backwards from the stream's, as `h5read` gives an HDF5 dataset: the
+record index is the last dimension, and a value's components are the
+first.
+
+```matlab
+size(ds(1).data.spec_dens.center.values)      % 43 x 300: 300 records of 43
+B = ds(1).data.B_gse.center.values;           % 3 x N, one column a record
+Bcal = K * B;                                 % a 3 x 3 matrix on every vector
+plot(das3.datetime(t(:)), y(:))               % a(:) is every value in stream order
+```
+
+An array has size 1 along an index its variable does not depend on: the
+frequencies of that spectrogram are 43 x 1 and its times 1 x 300, so
+`amp ./ freq` works as it comes. `das3.broadcast` repeats them to the full
+43 x 300 when a function needs that.
+
+`help das3.get` has the whole layout, and how it compares with das2C and
+das3py.
 
 Paths are catalog names, not web addresses. `site:` is short for
 `tag:das2.org,2012:site:`, the part of the das catalog where sites publish

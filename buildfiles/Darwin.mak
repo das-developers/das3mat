@@ -58,7 +58,7 @@ DAS2C_LINK:=-lexpat -lssl -lcrypto -lz -lpthread -lm
 
 PKG:=+das3
 MEXOUT:=$(PKG)/private/das3mex.$(MEXEXT)
-SRCS:=src/das3mex.c src/mx_src.c src/mx_cred.c
+SRCS:=src/das3mex.c src/mx_src.c src/mx_cred.c src/mx_ds.c
 HDRS:=src/das3mex.h
 
 MEXFLAGS:=CFLAGS='$$CFLAGS -std=c99 -Wall -Wno-unused-function' $(BREW_FLAGS) -I$(DAS2C) -Isrc

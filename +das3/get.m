@@ -1,7 +1,9 @@
-function [sResult] = get(sPath, varargin)
+function [varargout] = get(sPath, varargin)
 % DAS3.GET  Get data from a data source
 %
-%   das3.get(PATH, KEY, VALUE, ...)              (in memory: not yet)
+%   ds = das3.get(PATH, KEY, VALUE, ...)         the data, in memory
+%   [ds, hdr] = das3.get(PATH, ...)              and the stream's description
+%   das3.get(PATH, KEY, VALUE, ...)              print what came back
 %   info = das3.get(PATH, ..., 'file', FILE)     response body to a file
 %   info = das3.get(PATH, ..., 'dryrun', true)   resolve only, no network
 %
@@ -58,28 +60,157 @@ function [sResult] = get(sPath, varargin)
 % have, unless das3.config('prompt', false).  Once the server takes it the
 % login is saved and not asked for again, see das3.login.
 %
+% What comes back in memory
+%
+% ds is a struct array, one element per dataset in the stream; a
+% spectrogram whose frequencies change part way is two.  das3.show(ds)
+% prints them.  hdr describes the stream they came in: type, version,
+% props, and source, the catalog name of the source that answered.  Each
+% dataset has
+%
+%   name, group, id   what the stream calls it
+%   rank, shape       its indices, [16 47 4] for a stream's i:4, j:47,
+%                     k:16.  The last one counts records, see below
+%   plot              the kind of plot it was made for, 'cartesian2d'
+%   props             its properties, see below
+%   coords, data      its dimensions, by name.  Coordinate names are in
+%                     lower case whatever the stream has, so that it is
+%                     ds.coords.time from every source.  Data names are
+%                     as the stream has them, ds.data.B_gse
+%
+% A dimension is a physical quantity: time, frequency, a magnetic field.
+% ds(1).coords.time is one, ds(1).data.Bx another.  Each has name (as the
+% stream spells it), physdim (the quantity, when the name is something
+% else: two dimensions named Bx and By are both 'B'), axis ({'x'}, the plot
+% axes it goes with), primary (false for a coordinate that only annotates
+% the others), props, and its variables, one per role:
+%
+%   ds(1).coords.time.center       the values people usually mean
+%   ds(1).coords.time.reference    with .offset, how a waveform's times
+%   ds(1).coords.time.offset       are sent: a start time and a step
+%   ds(1).data.Bx.center
+%   ds(1).data.Bx.std_dev          and whatever else the stream has
+%
+% roles lists the ones a dimension has.  When a coordinate comes as
+% reference and offset with no center, das3 adds them up and gives you the
+% center as well (its derived field is true).
+%
+% A variable has
+%
+%   values    the array.  It has one dimension for each index of the
+%             dataset, in the order of shape, of size 1 where the
+%             variable does not depend on that index, and the sizes of
+%             a value's components in front.  So it is neither the
+%             dataset's shape nor a bare list: see "The size of values"
+%   varies    which of the dataset's indices it depends on, one flag
+%             each, in the order of shape: [true false] for the
+%             frequencies of a spectrogram, [false true] for its times
+%   units     'nT', 'V**2 m**-2 Hz**-1'; 'TT2000' for times
+%   fill      the value that marks "no data" in values
+%   type      what the stream held: 'float', 'time', 'text', 'bytes'.
+%             Says what values is without looking: a numeric array, or
+%             for 'text' and 'bytes' a cell array
+%   form      what kind of quantity a value is: form.kind is 'vector',
+%             form.frame its frame, and so on
+%   comps     names of a value's components, {'x';'y';'z'}, laid out
+%             as the components are in values
+%   derived   true if das3 computed it
+%   props
+%
+% The size of values.  There is one rule.  Values are in the order the
+% stream sent them, and MATLAB counts through memory first index fastest
+% where a das stream counts last index fastest, so the indices read
+% backwards here: the stream's (i, j, k) is MATLAB's (k, j, i).  It is the
+% way h5read gives an HDF5 dataset written by C or Python.  From it:
+%
+%   records are last      300 records of 43 frequencies are 43 x 300, and
+%                         record n is values(:, n).  One index alone is a
+%                         column, 300 x 1
+%   components are first  a vector at each of 300 times is 3 x 300, ready
+%                         for K * B and vecnorm(B).  mean and filter want
+%                         telling: mean(B, 2)
+%   a matrix is (J, I)    a rotation matrix sent as R[I][J], row then
+%                         column, is the page values(:, :, n) transposed.
+%                         R(:, :, n).' * v rotates v, and pagetranspose
+%                         turns them all
+%   a(:) is stream order  every value, record after record
+%
+% An array has size 1 along an index its variable does not depend on.  In
+% that spectrogram frequency is 43 x 1, time 1 x 300 and the amplitudes
+% 43 x 300, so expressions like amp ./ freq just work.  Do not assume a
+% dimension goes with one index: sweep times can depend on two, and
+% varies is what says.  MATLAB shows no size of 1 at the end of an array,
+% so a time that follows the records of a 16 x 47 x 4 dataset is
+% 1 x 1 x 4, while an angle that follows its first index is 16 x 1.
+%
+% When arrays have to match element for element, das3.broadcast(ds(1),
+% 'frequency') gives the 43 x 300 one, the frequencies repeated at every
+% time.  It is a copy the size of the data, so it is made when asked for.
+%
+% If you know das2C or das3py, for energies that depend on j alone in a
+% dataset of i:4, j:47, k:16:
+%
+%   das2C     an array of 47, and a variable that maps it to index j
+%   das3py    .array is 4 x 47 x 16, repeated over i and k as a view
+%             that costs nothing; .unique says j
+%   here      values is 1 x 47 and varies says j.  das3.broadcast makes
+%             the 16 x 47 x 4, which in MATLAB is a real copy
+%
+% Values keep the type the stream gave them, single, int16 and so on.
+% Where there is no data a floating point array holds NaN; an integer
+% array holds its fill.  Records of differing length are padded with fill
+% to the longest.  Text is a cell array of char, string() makes a string
+% array of it, and binary values are a cell array of uint8 rows.  Complex
+% numbers are MATLAB's own, whether the stream sent real and imaginary
+% parts or magnitude and phase; form.system says which.
+%
+% Times are int64 TT2000, nanoseconds with leap seconds counted, whatever
+% the stream held.  das3.datetime makes datetimes of them, das3.tt2000
+% goes the other way.
+%
+% Properties are a struct array, one record each with name, value and
+% units, the value a number, a logical, text, or for a time int64 TT2000.
+% das3.prop looks one up by name:
+%
+%   das3.prop(ds(1).coords.frequency, 'scaleType')
+%   {hdr.props.name}                 the names
+%   struct2table(hdr.props)          all of them, to look at
+%
+% Everything here is made of structs, cells, text and numbers and nothing
+% newer, so save() puts all of it in a MAT file that SciPy, Octave or IDL
+% can read.
+%
 % Errors: das3:node (no such path), das3:query (the source or the server
 % refused the request), das3:auth, das3:server, das3:io.
 %
-% See also das3.node, das3.source, das3.login, das3.config
+% See also das3.read, das3.show, das3.broadcast, das3.prop, das3.datetime, das3.source
 
 % History
 %
-% 2026-10-31  CF 5.1  First version, as das3.query
-% 2026-11-29  CF 5.2  Renamed das3.get; a dry run says ok and why
+% 2026-10-31  CF 5.1      First version, as das3.query
+% 2026-11-29  CF 5.2, CP  Renamed das3.get; a dry run says ok and why;
+%                         returns datasets in memory
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
 	[lKeys, sOpts, sLocal] = reqargs(varargin{:});
 
 	if sLocal.dryrun
-		sResult = das3mex('explain', char(sPath), lKeys, sOpts);
+		varargout{1} = das3mex('explain', char(sPath), lKeys, sOpts);
 		return
 	end
 	if ~isempty(sLocal.file)
-		sResult = das3mex('get', char(sPath), lKeys, sOpts, sLocal.file);
+		varargout{1} = das3mex('get', char(sPath), lKeys, sOpts, sLocal.file);
 		return
 	end
-	error('das3:notimp', ['Results in memory are not implemented yet; ' ...
-		'use ''file'', NAME to save the response, or ''dryrun'', true']);
+
+	r = das3mex('get', char(sPath), lKeys, sOpts, '');
+	hdr = r.stream;
+	hdr.source = r.source;
+	if nargout == 0
+		das3.show(r.datasets, hdr);
+		return
+	end
+	varargout{1} = r.datasets;
+	varargout{2} = hdr;
 end
