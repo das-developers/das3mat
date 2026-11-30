@@ -11,6 +11,8 @@
 /* History
  *
  * 2026-11-29  CF 5.2, CP  First version: a stream as MATLAB structs
+ * 2026-11-30  CF 5.2, CP  Vectors and rotations come out whole, in canonical
+ *                         order; intern, extern, symbols, form.info
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -64,7 +66,15 @@
  * MATLAB does not keep a last dimension of length 1.  A dataset of one
  * record, or a variable the records do not move, has fewer dimensions
  * than the rule gives it, which is why the size of an array cannot say
- * where a value's parts end and the dataset's indices begin.
+ * where a value's parts end and the dataset's indices begin.  A variable's
+ * intern and extern fields say: the two sizes end to end are the size of
+ * values with nothing dropped.
+ *
+ * Whole values.  A stream may send a vector's components in any order and
+ * leave some out, and a rotation's elements in any order.  That is economy
+ * on the wire and no business of whoever holds the array, so here a vector
+ * always has every component of its system and a rotation its elements, in
+ * the canonical order das2C documents.  See partsOf().
  *
  * Memory.  das2C has the whole stream in memory before any of this runs,
  * and what MATLAB gets is a copy, MATLAB having no way to adopt memory it
@@ -90,6 +100,8 @@
 
 #include <das3/form.h>
 #include <das3/form_cplx.h>
+#include <das3/form_pos.h>    /* brings form_vec.h */
+#include <das3/form_rot.h>
 #include <das3/xport.h>
 
 #include "das3mex.h"
@@ -388,6 +400,122 @@ static mxClassID classOf(das_vt vt)
 	}
 }
 
+/* ************************************************************************* */
+/* The parts of one value
+ *
+ * Vectors, positions and rotations are made whole on the way out: every
+ * component of the system present, in the system's canonical order.  What
+ * an absent component holds is das2C's to say, dasvecsys_dirDefault(), and
+ * a rotation has no absent elements.  The component system is kept,
+ * spherical stays spherical; only the order and the count change.
+ *
+ * Any other value with parts, a tensor say, is copied as it is stored. */
+
+#define PARTS_MAX DASFORMROT_MATRIX
+
+typedef struct {
+	int nIntr;                    /* dimensions the parts take here, 0 for none */
+	mwSize aIntr[DASIDX_MAX];     /* their sizes, in MATLAB's order */
+	int nIn;                      /* numbers in one value as das2C holds it */
+	int nOut;                     /* numbers in one value here */
+	bool bWhole;                  /* the parts are rearranged on the way out */
+	uint8_t aSlot[PARTS_MAX];     /* where stored number i goes */
+	double aDefault[PARTS_MAX];   /* what a slot holds when nothing is sent */
+	uint8_t uVecSys;              /* a whole vector or position: DASVECSYS_ code */
+	int nRotSys;                  /* a whole rotation: DASFORMROT_ code */
+} parts_t;
+
+/* A rotation's sysorder= as slots.  das2C keeps the parsed order to itself
+ * but gives the parameter as the stream spells it, "1;2;3;0", and has
+ * already refused one that is not a full ordering. */
+static bool orderOf(const DasForm* pForm, int nElems, uint8_t* pSlot)
+{
+	for(int i = 0; i < nElems; ++i) pSlot[i] = (uint8_t)i;
+	const char* s = DasForm_param(pForm, "sysorder", NULL);
+	if((s == NULL) || (s[0] == '\0')) return true;
+
+	unsigned int uSeen = 0;
+	for(int i = 0; i < nElems; ++i){
+		char* pEnd = NULL;
+		long nAt = strtol(s, &pEnd, 10);
+		if((pEnd == s) || (nAt < 0) || (nAt >= nElems) || (uSeen & (1u << nAt))) return false;
+		uSeen |= (1u << nAt);
+		pSlot[i] = (uint8_t)nAt;
+		s = pEnd;
+		while((*s == ';') || (*s == ' ')) ++s;
+	}
+	return (*s == '\0');
+}
+
+/* How a variable's values are laid out along their parts, here and in
+ * das2C.  False for an internal shape das2C cannot give a size for.
+ *
+ * A vector or rotation whose shape is not what its kind calls for is left
+ * as stored rather than refused: das2C validates these on the way in, so
+ * that is a stream this code does not understand, not one to guess at. */
+static bool partsOf(const DasVar* pVar, parts_t* pParts)
+{
+	memset(pParts, 0, sizeof(parts_t));
+
+	/* The bytes of a string are the value, not parts of it, and a complex
+	   value's two numbers are one by the time it is in MATLAB */
+	das_vt vt = DasVar_vt(pVar);
+	if((vt == DASVT_TEXT) || (vt == DASVT_BYTESEQ) || DasVar_hasForm(pVar, DASFORM_CPLX))
+		return true;
+
+	ptrdiff_t aIntr[DASIDX_MAX] = DASIDX_INIT_UNUSED;
+	int nIntr = DasVar_intrShape(pVar, aIntr);
+	if(nIntr < 1) return true;
+
+	/* das2C's innermost indices, so backwards they come first */
+	pParts->nIn = 1;
+	for(int i = nIntr - 1; i >= 0; --i){
+		if(aIntr[i] < 1) return false;
+		pParts->aIntr[pParts->nIntr++] = (mwSize)aIntr[i];
+		pParts->nIn *= (int)aIntr[i];
+	}
+	pParts->nOut = pParts->nIn;
+
+	const DasForm* pForm = DasVar_form(pVar);
+	const uint8_t* pDirs = NULL;
+	uint8_t uSys = 0;
+	if(DasVar_hasForm(pVar, DASFORM_VEC)){
+		pDirs = DasFormVec_dirs(pForm);
+		uSys = DasFormVec_sysId(pForm);
+	}
+	else if(DasVar_hasForm(pVar, DASFORM_POS)){
+		pDirs = DasFormPos_dirs(pForm);
+		uSys = DasFormPos_sysId(pForm);
+	}
+
+	if(pDirs != NULL){
+		if((nIntr != 1) || (aIntr[0] > 3)) return true;
+		unsigned int uSeen = 0;
+		for(int i = 0; i < pParts->nIn; ++i){
+			if((pDirs[i] > 2) || (uSeen & (1u << pDirs[i]))) return true;
+			uSeen |= (1u << pDirs[i]);
+			pParts->aSlot[i] = pDirs[i];
+		}
+		for(int d = 0; d < 3; ++d) pParts->aDefault[d] = dasvecsys_dirDefault(uSys, d);
+		pParts->bWhole = true;
+		pParts->uVecSys = uSys;
+		pParts->nOut = 3;
+		pParts->aIntr[0] = 3;
+		return true;
+	}
+
+	if(DasVar_hasForm(pVar, DASFORM_ROT)){
+		int nSys = DasFormRot_sysId(pForm);
+		bool bFits = (nSys == DASFORMROT_QUAT) ? ((nIntr == 1) && (aIntr[0] == 4))
+			: ((nSys == DASFORMROT_MATRIX) && (nIntr == 2) && (aIntr[0] == 3) && (aIntr[1] == 3));
+		if(bFits && orderOf(pForm, nSys, pParts->aSlot)){
+			pParts->bWhole = true;
+			pParts->nRotSys = nSys;
+		}
+	}
+	return true;
+}
+
 /* Fill becomes NaN in floating point arrays: it is what every MATLAB
  * function already takes to mean "no value", and a plot of -1e31 is no
  * use to anyone.  Integer arrays have no such value and keep theirs.
@@ -401,6 +529,22 @@ static mxClassID classOf(das_vt vt)
 		pD[u] = (v == fill) ? (T)NAN : v; \
 	} \
 }while(0)
+
+/* What marks no data in an array of numbers once it is in MATLAB */
+static mxArray* fillToMx(das_vt vt, mxClassID nClass, const uint8_t* pFill)
+{
+	mxArray* pA = NULL;
+	if((vt == DASVT_FLOAT) || (vt == DASVT_DOUBLE)){
+		pA = mxCreateNumericMatrix(1, 1, nClass, mxREAL);
+		if(vt == DASVT_FLOAT) *((float*)mxGetData(pA)) = NAN;
+		else                  *((double*)mxGetData(pA)) = NAN;
+	}
+	else if(pFill != NULL){
+		pA = mxCreateNumericMatrix(1, 1, nClass, mxREAL);
+		memcpy(mxGetData(pA), pFill, dasvt_size(vt));
+	}
+	return pA;
+}
 
 /* Numbers, in the stream's own type */
 static mxArray* numbersToMx(
@@ -418,15 +562,64 @@ static mxArray* numbersToMx(
 	default:           memcpy(mxGetData(pA), pMem, uCount * dasvt_size(vt)); break;
 	}
 
-	if((vt == DASVT_FLOAT) || (vt == DASVT_DOUBLE)){
-		*ppFill = mxCreateNumericMatrix(1, 1, nClass, mxREAL);
-		if(vt == DASVT_FLOAT) *((float*)mxGetData(*ppFill)) = NAN;
-		else                  *((double*)mxGetData(*ppFill)) = NAN;
+	*ppFill = fillToMx(vt, nClass, pFill);
+	return pA;
+}
+
+/* The same with a value's parts put in canonical order and the absent
+ * ones filled in, see partsOf().  A default is written before what was
+ * sent, so a component that came as fill reads as no data, not as the
+ * default. */
+#define PARTS_LOOP_NAN(T) do{ \
+	const T* pS = (const T*)pMem; T* pD = (T*)mxGetData(pA); \
+	T fill = (pFill != NULL) ? *((const T*)pFill) : (T)NAN; \
+	T aDef[PARTS_MAX]; \
+	for(int c = 0; c < nOut; ++c) aDef[c] = (T)pParts->aDefault[c]; \
+	for(size_t u = 0; u < uVals; ++u, pS += nIn, pD += nOut){ \
+		for(int c = 0; c < nOut; ++c) pD[c] = aDef[c]; \
+		for(int c = 0; c < nIn; ++c){ \
+			T v = pS[c]; \
+			pD[pParts->aSlot[c]] = (v == fill) ? (T)NAN : v; \
+		} \
+	} \
+}while(0)
+
+#define PARTS_LOOP(T) do{ \
+	const T* pS = (const T*)pMem; T* pD = (T*)mxGetData(pA); \
+	T aDef[PARTS_MAX]; \
+	for(int c = 0; c < nOut; ++c) aDef[c] = (T)pParts->aDefault[c]; \
+	for(size_t u = 0; u < uVals; ++u, pS += nIn, pD += nOut){ \
+		for(int c = 0; c < nOut; ++c) pD[c] = aDef[c]; \
+		for(int c = 0; c < nIn; ++c) pD[pParts->aSlot[c]] = pS[c]; \
+	} \
+}while(0)
+
+static mxArray* partsToMx(
+	das_vt vt, const uint8_t* pMem, const uint8_t* pFill, const parts_t* pParts,
+	int nDims, const mwSize* pDims, size_t uVals, mxArray** ppFill
+){
+	mxClassID nClass = classOf(vt);
+	if(nClass == mxUNKNOWN_CLASS) return NULL;
+	int nIn = pParts->nIn;
+	int nOut = pParts->nOut;
+
+	mxArray* pA = mxCreateUninitNumericArray((mwSize)nDims, (mwSize*)pDims, nClass, mxREAL);
+
+	switch(vt){
+	case DASVT_FLOAT:  PARTS_LOOP_NAN(float);  break;
+	case DASVT_DOUBLE: PARTS_LOOP_NAN(double); break;
+	case DASVT_UBYTE:  PARTS_LOOP(uint8_t);    break;
+	case DASVT_BYTE:   PARTS_LOOP(int8_t);     break;
+	case DASVT_USHORT: PARTS_LOOP(uint16_t);   break;
+	case DASVT_SHORT:  PARTS_LOOP(int16_t);    break;
+	case DASVT_UINT:   PARTS_LOOP(uint32_t);   break;
+	case DASVT_INT:    PARTS_LOOP(int32_t);    break;
+	case DASVT_ULONG:  PARTS_LOOP(uint64_t);   break;
+	case DASVT_LONG:   PARTS_LOOP(int64_t);    break;
+	default: mxDestroyArray(pA); return NULL;
 	}
-	else if(pFill != NULL){
-		*ppFill = mxCreateNumericMatrix(1, 1, nClass, mxREAL);
-		memcpy(mxGetData(*ppFill), pFill, dasvt_size(vt));
-	}
+
+	*ppFill = fillToMx(vt, nClass, pFill);
 	return pA;
 }
 
@@ -602,7 +795,8 @@ static mxArray* blobsToMx(
  * NULL after das2C logged why not, or with nothing logged for a kind of
  * value this code does not convert. */
 static mxArray* valuesToMx(
-	const DasVar* pVar, int nRank, const ptrdiff_t* pDsShape, mxArray** ppFill
+	const DasVar* pVar, const parts_t* pParts, int nRank, const ptrdiff_t* pDsShape,
+	mxArray** ppFill
 ){
 	*ppFill = NULL;
 	ptrdiff_t aMin[DASIDX_MAX] = DASIDX_INIT_BEGIN;
@@ -628,18 +822,13 @@ static mxArray* valuesToMx(
 		uRead = uCount * 2;
 	}
 
-	/* The parts of one value are das2C's innermost indices, so backwards
-	   they come first.  The bytes of a string or a blob are not parts in
-	   that sense, they are the value. */
-	if(!bText && !bBlob && (uCplx == 0)){
-		ptrdiff_t aIntr[DASIDX_MAX] = DASIDX_INIT_UNUSED;
-		int nIntr = DasVar_intrShape(pVar, aIntr);
-		for(int i = nIntr - 1; i >= 0; --i){
-			if(aIntr[i] < 1) return NULL;
-			aDims[nDims++] = (mwSize)aIntr[i];
-			uCount *= (size_t)aIntr[i];
-		}
-		uRead = uCount;
+	/* The parts of one value come first.  das2C may hold fewer numbers for
+	   a value than go out, a vector sent as one angle say. */
+	size_t uVals = uCount;
+	if(pParts->nIntr > 0){
+		for(int i = 0; i < pParts->nIntr; ++i) aDims[nDims++] = pParts->aIntr[i];
+		uCount = uVals * (size_t)pParts->nOut;
+		uRead = uVals * (size_t)pParts->nIn;
 	}
 	for(int i = nRank - 1; i >= 0; --i) aDims[nDims++] = (mwSize)aMax[i];
 
@@ -658,7 +847,7 @@ static mxArray* valuesToMx(
 	/* One plain number is a "rank 0 array" to das2C, which it will not
 	   make.  It comes as a datum instead: a constant, or a dataset of one
 	   record. */
-	if((uCount == 1) && !bText && !bBlob){
+	if((uCount == 1) && !bText && !bBlob && (pParts->nIntr == 0)){
 		DasDatum dm;
 		uint8_t aWork[128];
 		DasByteSeq work = {aWork, sizeof(aWork)};
@@ -687,6 +876,8 @@ static mxArray* valuesToMx(
 				pA = complexToMx(vt, uCplx, pMem, pFill, nDims, aDims, uCount, ppFill);
 			else if(isTimeVar(vt, units))
 				pA = timesToMx(vt, units, pMem, pFill, nDims, aDims, uCount, ppFill);
+			else if(pParts->bWhole)
+				pA = partsToMx(vt, pMem, pFill, pParts, nDims, aDims, uVals, ppFill);
 			else
 				pA = numbersToMx(vt, pMem, pFill, nDims, aDims, uCount, ppFill);
 		}
@@ -703,8 +894,16 @@ static mxArray* valuesToMx(
 
 /* The formalism: what kind of quantity the numbers are and what is needed
  * to interpret them, a vector's frame say.  The kind, then its parameters
- * by name. */
-static mxArray* formToMx(const DasVar* pVar)
+ * by name, then info: das2C's own account of the component system, which
+ * is where the conventions live (which angle is which, what an absent
+ * component holds, which way a rotation goes).  Composite values take
+ * explaining, and the explanation travels with the values.
+ *
+ * sysorder= is left out of a whole value's parameters, since it describes
+ * an order the values are no longer in.  info is '' for a complex number:
+ * das2C's text describes the two numbers of the stream and here it is one
+ * MATLAB complex. */
+static mxArray* formToMx(const DasVar* pVar, const parts_t* pParts)
 {
 	mxArray* pS = emptyStruct();
 	const DasForm* pForm = DasVar_form(pVar);
@@ -714,41 +913,54 @@ static mxArray* formToMx(const DasVar* pVar)
 		DasFormParamBuf buf;
 		const DasProp* pParam = DasForm_paramAt(pForm, i, &buf);
 		if(pParam == NULL) continue;
+		if(pParts->bWhole && (strcmp(DasProp_name(pParam), "sysorder") == 0)) continue;
 		bool bTime = false;
 		putField(pS, DasProp_name(pParam), propValue(pParam, &bTime));
 	}
+
+	const char* sInfo = NULL;
+	if(DasVar_hasForm(pVar, DASFORM_VEC))      sInfo = dasvecsys_info(DasFormVec_sysId(pForm));
+	else if(DasVar_hasForm(pVar, DASFORM_POS)) sInfo = dasvecsys_info(DasFormPos_sysId(pForm));
+	else if(DasVar_hasForm(pVar, DASFORM_ROT)) sInfo = dasrotsys_info(DasFormRot_sysId(pForm));
+	putField(pS, "info", mx_str(sInfo));
 	return pS;
 }
 
-/* The symbol of each component: 'x', 'y', 'z', or 're', 'im'.  Laid out
- * as the components are, a column for a vector and 3 x 3 for a matrix, so
- * that comps{c} names values(c,...) and comps{J,I} names values(J,I,...).
- * {} for a scalar and for a kind of value whose parts have no names. */
-static mxArray* compsToMx(const DasVar* pVar)
+/* What each component is called.  Laid out as the components are, a
+ * column for a vector and 3 x 3 for a matrix, so that comps{c} names
+ * values(c,...) and comps{J,I} names values(J,I,...).  {} for a scalar
+ * and for a kind of value whose parts have no names.
+ *
+ * Twice over: comps holds names that can be typed on any keyboard,
+ * 'theta', and symbols what a plot label wants, the Greek letter.  They
+ * differ only for a vector or position; das2C has one set for the rest. */
+static mxArray* compsToMx(const DasVar* pVar, const parts_t* pParts, bool bSymbols)
 {
-	ptrdiff_t aIntr[DASIDX_MAX] = DASIDX_INIT_UNUSED;
-	int nIntr = DasVar_intrShape(pVar, aIntr);
-	das_vt vt = DasVar_vt(pVar);
-	/* A complex value's two parts are one number by the time it is here */
-	if((nIntr < 1) || (vt == DASVT_TEXT) || (vt == DASVT_BYTESEQ) || DasVar_hasForm(pVar, DASFORM_CPLX))
-		return mxCreateCellMatrix(1, 0);
+	if(pParts->nIntr < 1) return mxCreateCellMatrix(1, 0);
 
 	mwSize aDims[DASIDX_MAX + 1];
 	int nDims = 0;
-	size_t uCount = 1;
-	for(int i = nIntr - 1; i >= 0; --i){
-		if(aIntr[i] < 1) return mxCreateCellMatrix(1, 0);
-		aDims[nDims++] = (mwSize)aIntr[i];
-		uCount *= (size_t)aIntr[i];
-	}
+	for(int i = 0; i < pParts->nIntr; ++i) aDims[nDims++] = pParts->aIntr[i];
 	while(nDims < 2) aDims[nDims++] = 1;
 
 	mxArray* pC = mxCreateCellArray((mwSize)nDims, aDims);
 	bool bAny = false;
-	for(size_t u = 0; u < uCount; ++u){
-		const char* sSym = DasVar_compSym(pVar, (int)u);
-		if((sSym != NULL) && (sSym[0] != '\0')) bAny = true;
-		mxSetCell(pC, (mwIndex)u, mx_str(sSym));
+	if(pParts->uVecSys != 0){
+		for(int d = 0; d < 3; ++d){
+			const char* sName = bSymbols ? dasvecsys_dirSym(pParts->uVecSys, d)
+			                             : dasvecsys_dirName(pParts->uVecSys, d);
+			if((sName != NULL) && (sName[0] != '\0')) bAny = true;
+			mxSetCell(pC, (mwIndex)d, mx_str(sName));
+		}
+	}
+	else{
+		/* das2C answers by storage slot; a whole rotation's slot i is
+		   element aSlot[i] here */
+		for(int i = 0; i < pParts->nIn; ++i){
+			const char* sSym = DasVar_compSym(pVar, i);
+			if((sSym != NULL) && (sSym[0] != '\0')) bAny = true;
+			mxSetCell(pC, (mwIndex)(pParts->bWhole ? pParts->aSlot[i] : i), mx_str(sSym));
+		}
 	}
 	if(!bAny){
 		mxDestroyArray(pC);
@@ -761,8 +973,14 @@ static mxArray* varToMx(
 	const DasDs* pDs, const DasDim* pDim, const char* sRole, const DasVar* pVar,
 	int nRank, const ptrdiff_t* pDsShape, bool bDerived
 ){
-	const char* aF[] = {"values", "varies", "units", "fill", "type", "form", "comps", "derived", "props"};
+	const char* aF[] = {
+		"values", "varies", "intern", "extern", "units", "fill", "type", "form",
+		"comps", "symbols", "derived", "props"
+	};
 	mxArray* pS = mx_struct(sizeof(aF)/sizeof(aF[0]), aF);
+
+	parts_t parts;
+	bool bParts = partsOf(pVar, &parts);
 
 	/* Which of the dataset's indices the variable depends on, the positive
 	   of DasVar_isDegenerate(), in MATLAB's order as shape is: the last
@@ -779,7 +997,7 @@ static mxArray* varToMx(
 	bool bTime = isTimeVar(vt, units);
 
 	mxArray* pFill = NULL;
-	mxArray* pVals = valuesToMx(pVar, nRank, pDsShape, &pFill);
+	mxArray* pVals = bParts ? valuesToMx(pVar, &parts, nRank, pDsShape, &pFill) : NULL;
 	if(pVals == NULL){
 		/* One variable that will not convert should not cost the user the
 		   rest of the stream */
@@ -790,8 +1008,27 @@ static mxArray* varToMx(
 		das3mex_clearErr();
 		dropAry();
 		pVals = mxCreateDoubleMatrix(0, 0, mxREAL);
+		memset(&parts, 0, sizeof(parts_t));
 	}
 	mxSetField(pS, 0, "values", pVals);
+
+	/* The size of values in two pieces, the parts of one value and the
+	   dataset's indices, with every size present: MATLAB drops sizes of 1
+	   from the end of an array, and a one before the end could be either. */
+	mxArray* pIntern = mxCreateDoubleMatrix(1, (mwSize)parts.nIntr, mxREAL);
+	for(int i = 0; i < parts.nIntr; ++i) mxGetPr(pIntern)[i] = (double)parts.aIntr[i];
+	mxSetField(pS, 0, "intern", pIntern);
+	mxArray* pExtern = mxCreateDoubleMatrix(1, (mwSize)nRank, mxREAL);
+	for(int i = 0; i < nRank; ++i)
+		mxGetPr(pExtern)[nRank - 1 - i] = DasVar_isDegenerate(pVar, i) ? 1.0 : (double)pDsShape[i];
+	mxSetField(pS, 0, "extern", pExtern);
+
+	/* A vector's units are those of its lengths: angles are degrees in
+	   every das stream.  A stream sending angles alone has no length to
+	   give units for and may say degrees instead; the radius filled in for
+	   it is a bare 1, a unit vector, and so the units are none. */
+	if((parts.uVecSys != 0) && (parts.uVecSys != DASVECSYS_CART) && DasUnits_isAngle(units))
+		units = NULL;
 	mxSetField(pS, 0, "units", mx_str(bTime ? "TT2000" : (units ? units : "")));
 	mxSetField(pS, 0, "fill", pFill ? pFill : mxCreateDoubleMatrix(0, 0, mxREAL));
 	/* das2C's names for the last two are C's, char* and ubyte* */
@@ -800,8 +1037,9 @@ static mxArray* varToMx(
 	else if(vt == DASVT_TEXT) sType = "text";
 	else if(vt == DASVT_BYTESEQ) sType = "bytes";
 	mxSetField(pS, 0, "type", mx_str(sType));
-	mxSetField(pS, 0, "form", formToMx(pVar));
-	mxSetField(pS, 0, "comps", compsToMx(pVar));
+	mxSetField(pS, 0, "form", formToMx(pVar, &parts));
+	mxSetField(pS, 0, "comps", compsToMx(pVar, &parts, false));
+	mxSetField(pS, 0, "symbols", compsToMx(pVar, &parts, true));
 	mxSetField(pS, 0, "derived", mxCreateLogicalScalar(bDerived));
 	mxSetField(pS, 0, "props", propsToMx((const DasDesc*)pVar));
 	return pS;

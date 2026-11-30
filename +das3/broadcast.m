@@ -54,6 +54,7 @@ function [a] = broadcast(ds, name, sRole)
 % History
 %
 % 2026-11-29  CF 5.2, CP  First version
+% 2026-11-30  CF 5.2      A variable's intern says where its components end
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -66,7 +67,7 @@ function [a] = broadcast(ds, name, sRole)
 	end
 
 	if isstruct(name)
-		if ~(isscalar(name) && isfield(name, 'values') && isfield(name, 'varies'))
+		if ~(isscalar(name) && all(isfield(name, {'values', 'varies', 'intern', 'extern'})))
 			error('das3:argcheck', 'The second argument is a dimension''s name or one variable');
 		end
 		v = name;
@@ -86,36 +87,20 @@ function [a] = broadcast(ds, name, sRole)
 	% it where it varies, one value where it does not
 	nOwn = ones(1, nRank);
 	nOwn(v.varies) = ds.shape(v.varies);
-	nParts = partDims(size(v.values), nOwn);
-	if nParts < 0
-		error('das3:argcheck', ['That variable''s values are [%s], which does not fit a ' ...
-			'dataset of [%s]'], strjoin(string(size(v.values)), ' x '), strjoin(string(ds.shape), ' x '));
+	if ~isequal(v.extern, nOwn)
+		error('das3:argcheck', ['That variable is [%s] along the dataset''s indices, which ' ...
+			'does not fit a dataset of [%s]'], strjoin(string(v.extern), ' x '), ...
+			strjoin(string(ds.shape), ' x '));
 	end
 
 	% Repeat along each index the variable ignores.  A value's components
-	% are the dimensions before the dataset's and are left as they are.
-	nReps = ones(1, nParts + nRank);
+	% are the dimensions before the dataset's, intern says how many, and
+	% are left as they are.  size() cannot say: MATLAB drops sizes of 1
+	% from the end of an array.
+	nParts = numel(v.intern);
+	nReps = ones(1, max(nParts + nRank, 2));     % one number alone would tile a square
 	nReps(nParts + find(~v.varies)) = ds.shape(~v.varies);
 	a = repmat(v.values, nReps);
-end
-
-function n = partDims(nSize, nOwn)
-% How many leading dimensions of an array are a value's components
-%
-% The rule is components first, then the dataset's indices.  ndims() cannot
-% be subtracted from to find where one ends: MATLAB drops trailing sizes
-% of 1, and a variable the record index does not move, or a dataset of one
-% record, loses dimensions that way.  So the sizes are lined up against
-% what the variable must hold along the dataset's indices, nOwn, and the
-% number of dimensions left over in front is the answer.  -1 for no fit.
-	nRank = numel(nOwn);
-	for n = 0:numel(nSize)
-		nAll = [nSize ones(1, n + nRank)];
-		if isequal(nAll(n+1:n+nRank), nOwn) && all(nAll(n+nRank+1:end) == 1)
-			return
-		end
-	end
-	n = -1;
 end
 
 function [dim, sField] = findDim(ds, sName)

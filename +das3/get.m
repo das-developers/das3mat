@@ -105,15 +105,24 @@ function [varargout] = get(sPath, varargin)
 %   varies    which of the dataset's indices it depends on, one flag
 %             each, in the order of shape: [true false] for the
 %             frequencies of a spectrogram, [false true] for its times
+%   intern    the sizes of a value's components as they are in values:
+%             [] for a plain number, 3 for a vector, [3 3] for a matrix
+%   extern    its size along each index of the dataset, in the order of
+%             shape, 1 where it does not vary.  [intern extern] is the
+%             size of values with no size of 1 dropped from the end
 %   units     'nT', 'V**2 m**-2 Hz**-1'; 'TT2000' for times
 %   fill      the value that marks "no data" in values
 %   type      what the stream held: 'float', 'time', 'text', 'bytes'.
 %             Says what values is without looking: a numeric array, or
 %             for 'text' and 'bytes' a cell array
 %   form      what kind of quantity a value is: form.kind is 'vector',
-%             form.frame its frame, and so on
-%   comps     names of a value's components, {'x';'y';'z'}, laid out
-%             as the components are in values
+%             form.frame its frame, form.system its component system,
+%             and so on.  form.info says in words what the components of
+%             that system are, see "Vectors and rotations"
+%   comps     names of a value's components, {'r';'theta';'phi'}, laid
+%             out as the components are in values
+%   symbols   the same as symbols, for plot labels: Greek letters where
+%             comps spells a name out
 %   derived   true if das3 computed it
 %   props
 %
@@ -142,6 +151,8 @@ function [varargout] = get(sPath, varargin)
 % varies is what says.  MATLAB shows no size of 1 at the end of an array,
 % so a time that follows the records of a 16 x 47 x 4 dataset is
 % 1 x 1 x 4, while an angle that follows its first index is 16 x 1.
+% extern has them all, [16 1 1] for that angle, and intern the sizes of
+% the components in front.
 %
 % When arrays have to match element for element, das3.broadcast(ds(1),
 % 'frequency') gives the 43 x 300 one, the frequencies repeated at every
@@ -155,6 +166,27 @@ function [varargout] = get(sPath, varargin)
 %             that costs nothing; .unique says j
 %   here      values is 1 x 47 and varies says j.  das3.broadcast makes
 %             the 16 x 47 x 4, which in MATLAB is a real copy
+%
+% Vectors and rotations.  A stream may send a vector's components in any
+% order and may leave some out: sixteen look directions as sixteen polar
+% angles and nothing more.  That is the stream's economy and stays there.
+% Here a vector or a position always has the three components of its
+% system and a rotation all of its elements, in the system's standard
+% order, so B(1, :) is the same component from every source:
+%
+%   left out     a component the stream did not send is 0, except a
+%                radius, which is 1.  Angles alone are unit vectors
+%   system       the stream's, form.system.  Spherical stays spherical;
+%                nothing is converted
+%   angles       are in degrees, always
+%   units        are those of the lengths.  '' for unit vectors made of
+%                angles alone, whatever the stream called the angles
+%   quaternion   w, x, y, z: the scalar first
+%   matrix       3 x 3 pages, (J, I) as above
+%
+% comps names the rows and form.info describes the system in a few
+% sentences: which angle is which and measured from where, or for a
+% rotation which way it goes and how to apply it.
 %
 % Values keep the type the stream gave them, single, int16 and so on.
 % Where there is no data a floating point array holds NaN; an integer

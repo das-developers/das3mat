@@ -10,6 +10,7 @@ classdef (TestTags = {'offline'}) ReadTest < matlab.unittest.TestCase
 	% History
 	%
 	% 2026-11-29  CF 5.2  First version
+	% 2026-11-30  CF 5.2  Whole vectors and rotations, intern and extern
 	%
 	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -94,15 +95,33 @@ classdef (TestTags = {'offline'}) ReadTest < matlab.unittest.TestCase
 			tc.verifySize(ds.coords.energy.center.values, [1 47]);
 			tc.verifyEqual(ds.coords.energy.center.values(1), 8.393);
 			tc.verifyEqual(ds.coords.energy.center.units, 'eV');
-			% The look direction is a vector of one component in this
-			% stream, [k][I] with I:1, and a component is the first
-			% dimension however few there are
-			tc.verifySize(ds.coords.anode.center.values, [1 16]);
-			tc.verifyEqual(ds.coords.anode.center.form.kind, 'vector');
-			tc.verifyEqual(ds.coords.anode.center.values(1), -90);
+			% The look direction is a spherical vector the stream sends
+			% as its polar angle alone.  Here it is whole: radius 1, the
+			% angle sent, azimuth 0
+			v = ds.coords.anode.center;
+			tc.verifySize(v.values, [3 16]);
+			tc.verifyEqual(v.form.kind, 'vector');
+			tc.verifyEqual(v.form.system, 'spherical');
+			tc.verifyEqual(v.comps, {'r'; 'theta'; 'phi'});
+			tc.verifyEqual(v.symbols, {'r'; char(952); char(966)});
+			tc.verifyEqual(v.values(1, :), ones(1, 16));
+			tc.verifyEqual(v.values(2, 1), -90);
+			tc.verifyEqual(v.values(3, :), zeros(1, 16));
 			% One anode looks along 0 degrees: in a table sent in the header
 			% a 0 is a value, not fill
-			tc.verifyEqual(ds.coords.anode.center.values(4:6), [-22.5 0 22.5]);
+			tc.verifyEqual(v.values(2, 4:6), [-22.5 0 22.5]);
+			% The stream calls its one angle degrees.  Units go with the
+			% lengths, and a radius of 1 that was never sent has none
+			tc.verifyEqual(v.units, '');
+			tc.verifyEqual(v.intern, 3);
+			tc.verifyEqual(v.extern, [16 1 1]);
+			tc.verifyFalse(isfield(v.form, 'sysorder'));
+			tc.verifyTrue(contains(v.form.info, 'colatitude'));
+			% A plain number has no parts, and every size along the dataset
+			tc.verifyEqual(ds.coords.energy.center.intern, zeros(1, 0));
+			tc.verifyEqual(ds.coords.energy.center.extern, [1 47 1]);
+			tc.verifyEqual(ds.coords.energy.center.form.info, '');
+			tc.verifyEqual(ds.data.flux.center.extern, [16 47 4]);
 			tc.verifyEqual(ds.coords.anode.physdim, 'direction');
 			tc.verifyEqual(ds.coords.anode.name, 'anode');
 
@@ -218,7 +237,13 @@ classdef (TestTags = {'offline'}) ReadTest < matlab.unittest.TestCase
 			tc.verifyEqual(v.form.frame, 'JUNO_SUN_EQU_RTN');
 			tc.verifyEqual(ds.data.B_scse.physdim, 'B');
 			tc.verifyEmpty(ds.data.mag.center.comps);
+			tc.verifyEmpty(ds.data.mag.center.symbols);
 			tc.verifySize(ds.data.mag.center.values, [30 1]);
+			tc.verifyEqual(v.symbols, v.comps);
+			tc.verifyEqual(v.intern, 3);
+			tc.verifyEqual(v.extern, 30);
+			tc.verifyEqual(v.units, 'nT');
+			tc.verifyTrue(startsWith(v.form.info, 'A standard orthogonal'));
 
 			% Two indices in a value: named as they are laid out
 			ds = das3.read(tc.ex('ex40_rotation.d3t'));
@@ -234,6 +259,77 @@ classdef (TestTags = {'offline'}) ReadTest < matlab.unittest.TestCase
 			R = v.values(:, :, 2).';
 			tc.verifyEqual(R * [1; 0; 0], [0; 1; 0], 'AbsTol', 1e-12);
 			tc.verifyEqual(v.values(1:9), [1 0 0 0 1 0 0 0 1], 'AbsTol', 1e-12);    % record 1, as sent
+			tc.verifyEqual(v.intern, [3 3]);
+			tc.verifyEqual(v.extern, 4);
+			tc.verifyTrue(contains(v.form.info, 'rotation matrix'));
+		end
+
+		function wholeValues(tc)
+			% The order a stream sends components in stays in the stream.
+			% These quaternions are sent twice, scalar first and scalar
+			% last, and are w, x, y, z here both times
+			ds = das3.read(tc.ex('ex41_quaternion.d3t'));
+			q = ds.data.q_wxyz.center;
+			q2 = ds.data.q_xyzw.center;
+			tc.verifySize(q.values, [4 4]);
+			tc.verifyEqual(q2.values, q.values);
+			tc.verifyEqual(q.comps, {'w'; 'x'; 'y'; 'z'});
+			tc.verifyEqual(q2.comps, q.comps);
+			tc.verifyEqual(q.values(:, 1)', [1 0 0 0]);
+			tc.verifyEqual(q.intern, 4);
+			tc.verifyFalse(isfield(q2.form, 'sysorder'));
+			tc.verifyEqual(q.form.system, 'quaternion');
+			tc.verifyEqual([q.form.from ' ' q.form.to], 'TSCS GEI2000');
+			tc.verifyTrue(contains(q.form.info, '(w,x,y,z)'));
+
+			% They are the rotations of ex40, and applied as form.info
+			% says, q v q*, turn a vector as those matrices do
+			m = das3.read(tc.ex('ex40_rotation.d3t'));
+			R = m.data.rot.center.values;
+			B = repmat([1; 2; 3], 1, 4);
+			w = q.values(1, :);
+			u = q.values(2:4, :);
+			Bq = B + 2 * w .* cross(u, B, 1) + 2 * cross(u, cross(u, B, 1), 1);
+			Bm = squeeze(pagemtimes(R, 'transpose', reshape(B, 3, 1, []), 'none'));
+			tc.verifyEqual(Bq, Bm, 'AbsTol', 5e-4);     % the files have four digits
+
+			% A position sent latitude first is longitude first here, the
+			% order of its system
+			ds = das3.read(tc.ex('ex27_epop_fai_mgf_blob.d3t'));
+			p = ds.coords.geo_loc.center;
+			tc.verifyEqual(p.form.kind, 'position');
+			tc.verifyEqual(p.form.system, 'detic');
+			tc.verifyEqual(p.comps, {'lambda'; 'phi'; 'h'});
+			tc.verifyEqual(p.symbols, {char(955); char(966); 'h'});
+			tc.verifyEqual(double(p.values(:, 1))', [-120.4 64.0 745], 'RelTol', 1e-6);
+			tc.verifyEqual(p.units, 'km');
+			tc.verifyFalse(isfield(p.form, 'sysorder'));
+
+			% Parts with no names are left as sent, and still counted
+			ds = das3.read(tc.ex('ex42_plain_tensor.d3t'));
+			tc.verifyEqual(ds.data.cov.center.intern, [3 3]);
+			tc.verifyEqual(ds.data.heat_flux.center.intern, [3 3 3]);
+			tc.verifyEmpty(ds.data.cov.center.comps);
+
+			% intern and extern end to end are the size of values with
+			% nothing dropped, for every variable of every example read so far
+			lFiles = {'ex20_tracers_aci.d3t', 'ex41_quaternion.d3t', 'ex42_plain_tensor.d3t', ...
+				'ex43_msc_complex_cal.d3t', 'ex45_free_text.d3t', 'ex18_juno_waves_wfrm.d3b'};
+			for i = 1:numel(lFiles)
+				ds = das3.read(tc.ex(lFiles{i}));
+				for k = 1:numel(ds)
+					lDims = [struct2cell(ds(k).coords); struct2cell(ds(k).data)];
+					for j = 1:numel(lDims)
+						for r = 1:numel(lDims{j}.roles)
+							v = lDims{j}.(lDims{j}.roles{r});
+							nAll = [v.intern v.extern];
+							tc.verifyEqual(size(v.values, 1:numel(nAll)), nAll, ...
+								sprintf('%s %s.%s', lFiles{i}, lDims{j}.name, lDims{j}.roles{r}));
+							tc.verifyEqual(numel(v.values), prod(nAll));
+						end
+					end
+				end
+			end
 		end
 
 		function variesAndBroadcast(tc)
@@ -274,8 +370,9 @@ classdef (TestTags = {'offline'}) ReadTest < matlab.unittest.TestCase
 			p = das3.broadcast(ds, 'location');
 			tc.verifySize(p, [3 16 47 4]);
 			tc.verifyEqual(p(:, 9, 20, 2), ds.coords.location.center.values(:, 1, 1, 2));
-			% One component is still a component
-			tc.verifySize(das3.broadcast(ds, 'anode'), [1 16 47 4]);
+			a = das3.broadcast(ds, 'anode');
+			tc.verifySize(a, [3 16 47 4]);
+			tc.verifyEqual(a(:, :, 30, 2), ds.coords.anode.center.values);
 			% In one list, stream order, without a copy
 			tc.verifySize(reshape(p, 3, []), [3 16*47*4]);
 			% (the first 16 are one energy step's 16 look directions,
@@ -306,6 +403,10 @@ classdef (TestTags = {'offline'}) ReadTest < matlab.unittest.TestCase
 			tc.verifyError(@() das3.broadcast(ds, 'B'), 'das3:nodim');
 			tc.verifySize(das3.broadcast(ds, 'B_scse'), [3 30]);
 			tc.verifySize(das3.broadcast(ds, 'time'), [30 1]);
+			% One number for the whole of a dataset with one index is a
+			% column of them, not a square
+			c = struct('values', 5, 'varies', false, 'intern', zeros(1, 0), 'extern', 1);
+			tc.verifyEqual(das3.broadcast(ds, c), repmat(5, 30, 1));
 
 			% Several datasets: one at a time.  Text broadcasts too.
 			ds = das3.read(tc.ex('ex45_free_text.d3t'));

@@ -77,6 +77,12 @@ frequencies of that spectrogram are 43 x 1 and its times 1 x 300, so
 `amp ./ freq` works as it comes. `das3.broadcast` repeats them to the full
 43 x 300 when a function needs that.
 
+A vector always has the three components of its coordinate system, in
+that system's standard order, whatever the stream sent and in whatever
+order: a look direction sent as one polar angle comes back as radius 1,
+that angle, and azimuth 0. `comps` names the rows and `form.info` describes
+the system.
+
 `help das3.get` has the whole layout, and how it compares with das2C and
 das3py.
 

@@ -298,8 +298,8 @@ function prnDims(sDims, sKind)
 		for j = 1:numel(dim.roles)
 			v = dim.(dim.roles{j});
 			sNote = '';
-			if ~isempty(v.comps)
-				sNote = ['  ' v.form.kind ' ' strjoin(reshape(v.comps, 1, []), ',')];
+			if ~isempty(v.symbols)
+				sNote = ['  ' v.form.kind ' ' strjoin(reshape(v.symbols, 1, []), ',')];
 			elseif strcmp(v.form.kind, 'complex') && isfield(v.form, 'system')
 				sNote = ['  sent as ' char(string(v.form.system))];
 			elseif ~any(strcmp(v.form.kind, {'', 'linear', 'point'}))
