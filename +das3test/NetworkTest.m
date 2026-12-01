@@ -11,6 +11,7 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 	% 2026-10-31  CF 5.1  First version
 	% 2026-11-29  CF 5.2  Failover and login tests against the live servers,
 	%                     data into memory
+	% 2026-11-30  CF 5.2, CP  das3.login tries the login itself
 	%
 	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -265,32 +266,31 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 		end
 
 		function unprovenLoginIsNotSaved(tc)
-			% A server that never asks for a login takes any password, so
-			% its answer says nothing about one given ahead of time
+			% das3.login tries a login with the source's example.  A server
+			% that does not ask for one takes any password, so its answer
+			% says nothing: the login is held, not saved
 			sOut = fullfile(tc.sTmp, 'open.d2s');
-			das3.login(tc.DAS2, 'das3mat-unit-test', 'not-a-real-password');
 			try
+				das3.login(tc.DAS2, 'das3mat-unit-test', 'not-a-real-password');
 				das3.get(tc.DAS2, 'example', 0, 'time.res', 3600, 'file', sOut);
 			catch e
 				% Asked after all, from this network.  Then the wrong
 				% password was refused, which the next test covers.
 				tc.assumeFail(['The das2 test source asks for a login here: ' e.message]);
 			end
-			l = das3.logins;
+			l = das3.credentials;
+			tc.verifyNotEmpty(l);
 			tc.verifyFalse(any([l.saved]));
-			tc.verifyFalse(isfile(fullfile(tc.sTmp, 'servers')));
+			tc.verifyFalse(isfile(fullfile(tc.sTmp, 'creds')));
 		end
 
 		function refusedLoginIsNotSaved(tc)
-			% One wrong password against the real server: it is marked
-			% rejected, and since no server took it, it is not written down
-			sOut = fullfile(tc.sTmp, 'never.d3b');
-			das3.login(tc.GATED, 'das3mat-unit-test', 'not-a-real-password');
-			tc.verifyError(@() das3.get(tc.GATED, 'example', 0, 'file', sOut), 'das3:auth');
-			l = das3.logins;
-			tc.verifyTrue(any([l.rejected]));
-			tc.verifyFalse(any([l.saved]));
-			tc.verifyFalse(isfile(fullfile(tc.sTmp, 'servers')));
+			% One wrong password against the real server.  It is refused
+			% there and then, and nothing of it is kept, in the session or
+			% in the key file
+			tc.verifyError(@() das3.login(tc.GATED, 'das3mat-unit-test', 'not-a-real-password'), 'das3:auth');
+			tc.verifyEmpty(das3.credentials);
+			tc.verifyFalse(isfile(fullfile(tc.sTmp, 'creds')));
 		end
 	end
 end

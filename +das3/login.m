@@ -5,56 +5,59 @@ function login(sPath, sUser, sPass)
 %   das3.login(PATH, USER)         asks for the password
 %   das3.login(PATH, USER, PASS)   asks nothing, for scripts
 %
-% PATH is the catalog path of the data source, the one das3.get takes.
-% Which servers that means, and there may be several, is looked up in the
-% catalog.
+% PATH is the catalog path of a data source, the one das3.get takes.
 %
-% You rarely need this.  A source that wants a login das3 does not have
-% asks for one the first time it is used, and once the server has taken a
-% login it is saved and not asked for again, in this session or the next.
-% das3.login is for giving one ahead of time: in a script, or with
-% das3.config('prompt', false).
+% The login is tried at once.  das3.login sends the source's first example
+% request, the server answers with the name of the realm the source is
+% kept under, you are asked for a login for that realm, and the request is
+% sent again with it.  No data is downloaded.  If the server takes the
+% login it is saved; if not, nothing is kept and das3:auth is raised.
 %
-% A login given here is used at once and saved when a server first takes
-% it.  Saved logins are in the file 'servers' under das3.config's userdir,
-% normally ~/.das/servers, which das_fetch reads too, so the command line
-% and MATLAB share them.  The file is plain text that only you can read,
+%   >> das3.login('site:/uiowa/tracers/tracers-1/ql/mag/bdc_roi', 'me')
+%   Password for "TRACERS Mission Team" (user me):
+%   das3: credentials for "TRACERS Mission Team" saved in /home/me/.das/creds
+%
+% A login is for a realm on a server, not for one data source: every
+% source that server keeps under the same realm then works, in this
+% session and later ones, and from das_fetch at the command line, which
+% reads the same file.  So one das3.login is enough for a whole mission.
+%
+% Some sources ask only some of the time, for their newest data say.  If
+% the example request gets through without a login there is nothing to try
+% one against: you are asked later, by the first request that needs one.
+% A login given outright with the three argument form is held for the
+% session until then.
+%
+% You do not have to call this.  Any das3.get that meets a server wanting a
+% login it does not have asks for one on the spot and saves it once the
+% server has taken it.  das3.login is for setting up ahead of time: before
+% a script runs unattended, or with das3.config('prompt', false).
+%
+% Saved credentials are in the file 'creds' under das3.config's userdir,
+% normally ~/.das/creds.  The file is plain text that only you can read,
 % protected the way ssh keys are, not by encryption.
 %
 % das logins are a light gate on pre-release data.  Do not use a password
 % here that guards anything else.  They are sent only over https; a source
 % served over plain http is refused with das3:auth.
 %
-% See also das3.logins, das3.logout, das3.get
+% See also das3.credentials, das3.logout, das3.get
 
 % History
 %
 % 2026-10-31  CF 5.1  First version
 % 2026-11-29  CF 5.2  Takes a catalog path, not a server
+% 2026-11-30  CF 5.2, CP  Tries the credentials with the source's example
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
 	if nargin < 1
 		error('das3:argcheck', 'das3.login needs the catalog path of a data source');
 	end
-	sPath = char(sPath);
 	if nargin < 2, sUser = ''; end
 	if nargin < 3, sPass = ''; end
-	sUser = char(sUser);
-	sPass = char(sPass);
 
-	if isempty(sUser) || (nargin < 3)
-		% Resolve first: a typo in the path should not cost a typed password
-		s = das3.source(sPath);
-		sServer = '';
-		if ~isempty(s.servers), sServer = strtok(s.servers{1}, '?'); end
-		if isempty(sUser)
-			[sUser, sPass] = credprompt(sServer, s.authrealm, '', '');
-			if isempty(sUser), return; end
-		else
-			sPass = input(sprintf('Password for %s at %s: ', sUser, sServer), 's');
-		end
-	end
-
-	das3mex('login', sPath, sUser, sPass);
+	% With no password given the mex file asks, once the server has said
+	% which realm the login is for
+	das3mex('login', char(sPath), char(sUser), char(sPass), nargin < 3);
 end

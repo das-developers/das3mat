@@ -13,6 +13,7 @@
  * 2026-10-31  CF 5.1      First version: the gateway, session and settings
  * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8: seed, mounts, expire,
  *                         streams read into memory
+ * 2026-11-30  CF 5.2, CP  login and logout commands follow das2C's new keys
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -32,10 +33,10 @@
  *   das3mex('source', path, accept)          -> source struct
  *   das3mex('explain', path, keys, opts)     -> struct, no network
  *   das3mex('get', path, keys, opts, outfile) -> struct
- *   das3mex('login', path, user, pass)       -> count
- *   das3mex('logins')                        -> struct array
+ *   das3mex('login', path, user, pass, ask)  -> count
+ *   das3mex('credentials')                   -> struct array
  *   das3mex('logout', path)                  -> count
- *   das3mex('logout', server, realm, dataset) -> count
+ *   das3mex('logout', server, realm)         -> count
  *
  * Why one session: a DasCat remembers every node it loaded, where paths
  * start, and the logins every request should carry.  Those have to outlive
@@ -375,12 +376,12 @@ static DasCat* newSession(void)
 	DasCredMgr* pMgr = new_DasCredMgr();
 	if(pMgr == NULL) das3mex_raise(ERRID_INTERN, "credentials manager");
 	char sStore[DASCRED_STORE_SZ];
-	snprintf(sStore, sizeof(sStore), "%s" DASFS_SEPS "servers", dasfs_userDir());
+	snprintf(sStore, sizeof(sStore), "%s" DASFS_SEPS "creds", dasfs_userDir());
 	if((DasCredMgr_setStore(pMgr, sStore) != DAS_OKAY) || (DasCredMgr_load(pMgr) < 0)){
 		/* Usually a key file other users can read, which is refused as ssh
 		   refuses such keys.  Not fatal, public data needs no login, but it
 		   must be said or saved logins seem to vanish. */
-		das3mex_warn("Saved logins were not loaded.  %s", g_sLastErr);
+		das3mex_warn("Saved credentials were not loaded.  %s", g_sLastErr);
 		g_sLastErr[0] = '\0';
 	}
 	DasCredMgr_setPrompt(pMgr, mxcred_prompt, NULL);
@@ -712,16 +713,16 @@ static mxArray* dispatch(const char* sCmd, int nIn, const mxArray* pIn[])
 
 	if(strcmp(sCmd, "mounts") == 0) return mountsToMx(das3mex_cat());
 
-	if(strcmp(sCmd, "logins") == 0) return mxcred_logins();
+	if(strcmp(sCmd, "credentials") == 0) return mxcred_credentials();
 
 	if(strcmp(sCmd, "logout") == 0){
 		if(nIn == 2)
-			return mxcred_logout(pathArg(pIn[1], sCmd, sPath, sizeof(sPath)), NULL, NULL);
-		char sRealm[DASCRED_REALM_SZ], sDataset[DASCRED_DSET_SZ];
-		if((nIn != 4) || !mx_toStr(pIn[1], sUrl, sizeof(sUrl)) ||
-		   !mx_toStr(pIn[2], sRealm, sizeof(sRealm)) || !mx_toStr(pIn[3], sDataset, sizeof(sDataset)))
-			das3mex_fail(ERRID_ARG, "logout takes a catalog path, or a server, realm and dataset");
-		return mxcred_logout(sUrl, sRealm, sDataset);
+			return mxcred_logout(pathArg(pIn[1], sCmd, sPath, sizeof(sPath)), NULL);
+		char sRealm[DASCRED_REALM_SZ];
+		if((nIn != 3) || !mx_toStr(pIn[1], sUrl, sizeof(sUrl)) ||
+		   !mx_toStr(pIn[2], sRealm, sizeof(sRealm)))
+			das3mex_fail(ERRID_ARG, "logout takes a catalog path, or a server and realm");
+		return mxcred_logout(sUrl, sRealm);
 	}
 
 	/* Everything below takes a catalog path second */
@@ -748,12 +749,13 @@ static mxArray* dispatch(const char* sCmd, int nIn, const mxArray* pIn[])
 	}
 
 	if(strcmp(sCmd, "login") == 0){
-		char sUser[DASCRED_USER_SZ], sPass[DASCRED_PASS_SZ];
-		if((nIn != 4) || !mx_toStr(pIn[2], sUser, sizeof(sUser)) || !mx_toStr(pIn[3], sPass, sizeof(sPass)))
-			das3mex_fail(ERRID_ARG, "login takes path, user, password");
-		mxArray* pRet = mxcred_login(sWhere, sUser, sPass);
-		memset(sPass, 0, sizeof(sPass));
-		return pRet;
+		/* The password stays in its mxArray until mxcred_login() has got
+		   past everything that can raise, so that no error leaves a copy
+		   of it behind in C memory */
+		char sUser[DASCRED_USER_SZ];
+		if((nIn != 5) || !mx_toStr(pIn[2], sUser, sizeof(sUser)) || !mxIsLogicalScalar(pIn[4]))
+			das3mex_fail(ERRID_ARG, "login takes path, user, password, ask");
+		return mxcred_login(sWhere, sUser, pIn[3], mxIsLogicalScalarTrue(pIn[4]));
 	}
 
 	das3mex_fail(ERRID_ARG, "unknown das3mex command '%s'", sCmd);

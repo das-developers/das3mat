@@ -10,6 +10,7 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 	%
 	% 2026-10-31  CF 5.1  First version
 	% 2026-11-29  CF 5.2  Adds seed, mount, login and expire tests
+	% 2026-11-30  CF 5.2, CP  Logins per server and realm, tried before kept
 	%
 	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -348,19 +349,21 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyError(@() das3.node(''), 'das3:node');
 		end
 
-		function logins(tc)
-			% Logins are per source and found through its node.  Nothing
-			% here reaches a server, so nothing can be saved, which is the
-			% point: a login is written down once a server has taken it.
-			sKeyFile = fullfile(tc.sTmp, 'servers');
-			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
-			tc.verifyEmpty(das3.logins);
+		function credentials(tc)
+			% A login is tried against the source's server before it is
+			% kept.  These servers refuse the connection, so one given
+			% outright is held in memory for the day they ask, and nothing
+			% is saved: a login is written down once a server has taken it.
+			sKeyFile = fullfile(tc.sTmp, 'creds');
+			das3.seed(fullfile(tc.sFixDir, 'unreachable_das2.json'));
+			tc.verifyEmpty(das3.credentials);
 
-			das3.login('', 'someone', 'not-a-real-password');
-			l = das3.logins;
+			tc.verifyWarning(@() das3.login('', 'someone', 'not-a-real-password'), 'das3:lib');
+			l = das3.credentials;
 			tc.verifyEqual(numel(l), 2);          % one per server of the source
-			tc.verifyEqual(l(1).server, 'https://jupiter.physics.uiowa.edu/das/server');
-			tc.verifyEqual(l(1).dataset, 'Juno/WAV/Survey');
+			tc.verifyEqual(l(1).server, 'https://127.0.0.1:1');
+			tc.verifyEqual(l(1).realm, '');       % no server has named one
+			tc.verifyFalse(isfield(l, 'dataset'));
 			tc.verifyEqual(l(1).scheme, 'basic');
 			tc.verifyEqual(l(1).user, 'someone');
 			tc.verifyFalse(l(1).rejected);
@@ -368,20 +371,34 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyFalse(isfile(sKeyFile));
 
 			% Again replaces, it does not add
-			das3.login('', 'someone-else', 'x');
-			l = das3.logins;
+			tc.verifyWarning(@() das3.login('', 'someone-else', 'x'), 'das3:lib');
+			l = das3.credentials;
 			tc.verifyEqual(numel(l), 2);
 			tc.verifyEqual(l(2).user, 'someone-else');
 
 			% One by its listing, the rest by path
 			tc.verifyEqual(das3.logout(l(1)), 1);
-			tc.verifyEqual(numel(das3.logins), 1);
+			tc.verifyEqual(numel(das3.credentials), 1);
 			tc.verifyEqual(das3.logout(''), 1);
-			tc.verifyEmpty(das3.logins);
+			tc.verifyEmpty(das3.credentials);
 			tc.verifyEqual(das3.logout(''), 0);
+			tc.verifyFalse(isfile(sKeyFile));
 
 			tc.verifyError(@() das3.login('', 'a:b', 'x'), 'das3:argcheck');
-			tc.verifyEmpty(das3.logins);
+			tc.verifyError(@() das3.login('', '', 'x'), 'das3:argcheck');
+			tc.verifyError(@() das3.login(), 'das3:argcheck');
+			tc.verifyEmpty(das3.credentials);
+		end
+
+		function loginNeedsHttps(tc)
+			% Logins are sent only over https, so there is nothing to try
+			% one against and nothing to hold it for
+			sFile = fullfile(tc.sTmp, 'plain_http.json');
+			sText = fileread(fullfile(tc.sFixDir, 'unreachable_das2.json'));
+			fid = fopen(sFile, 'w'); fwrite(fid, strrep(sText, 'https://', 'http://')); fclose(fid);
+			das3.seed(sFile);
+			tc.verifyError(@() das3.login('', 'someone', 'x'), 'das3:auth');
+			tc.verifyEmpty(das3.credentials);
 		end
 
 		function expireNeedsWhat(tc)
@@ -413,25 +430,25 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 		function expireKeepsTheRest(tc)
 			% Only nodes go: where paths start, what is mounted, the
 			% settings and a login no server has taken yet all stay
-			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
+			sFile = fullfile(tc.sFixDir, 'unreachable_das2.json');
 			sOther = fullfile(tc.sFixDir, 'geomagcoords.json');
 			das3.seed(sFile, 'test:/a/survey');
 			das3.mount(sOther, 'site:/x/a');
 			das3.mount('https://example.org/b.json', 'tag:example.org,2026:b');
 			das3.config('agent', 'expire-test/1.0', 'timeout', 7, 'fresh', true, ...
 				'cache', fullfile(tc.sTmp, 'elsewhere'));
-			das3.login('', 'someone', 'not-a-real-password');
+			tc.verifyWarning(@() das3.login('', 'someone', 'not-a-real-password'), 'das3:lib');
 			sCfg = das3.config;
 			sSeed = das3.seed;
 			lMounts = das3.mounts;
-			lLogins = das3.logins;
+			lLogins = das3.credentials;
 			tc.verifyEqual(numel(lLogins), 2);
 
 			das3.expire('catalog');
 			tc.verifyEqual(das3.config, sCfg);
 			tc.verifyEqual(das3.seed, sSeed);
 			tc.verifyEqual(das3.mounts, lMounts);
-			tc.verifyEqual(das3.logins, lLogins);
+			tc.verifyEqual(das3.credentials, lLogins);
 			tc.verifyFalse(any([lLogins.saved]));
 
 			% A waiting login is still one that can be withdrawn, and the
@@ -442,25 +459,99 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyEqual(das3.config().cache, 'none');
 		end
 
-		function loginsSurviveReset(tc)
-			% What is in the key file comes back in a new session.  Saving
-			% needs a server's word, so the file is written here the only
-			% other way it is: by forgetting one of two logins.
-			das3.seed(fullfile(tc.sFixDir, 'juno_wav_survey_das2.json'));
-			das3.login('', 'someone', 'not-a-real-password');
-			l = das3.logins;
-			tc.verifyEqual(das3.logout(l(2)), 1);
-			tc.verifyTrue(isfile(fullfile(tc.sTmp, 'servers')));
+		function savedLoginsComeBack(tc)
+			% What is in the key file is there in a new session.  Saving
+			% needs a server's word, so the file is written by hand here.
+			% A login is filed under a server and a realm; lines of any
+			% other shape, comments and those of das2C before 3.0.9, are
+			% kept in the file and not used.
+			sKeyFile = fullfile(tc.sTmp, 'creds');
+			sOld = 'https://old.example/das/server/source/a/b/flex|Old Realm|scheme|basic|[000000]c29tZW9uZTpub3QtYS1yZWFsLXBhc3N3b3Jk';
+			lLines = { ...
+				'# A note someone left', ...
+				'https://one.example|Realm One|basic|[000000]c29tZW9uZTpub3QtYS1yZWFsLXBhc3N3b3Jk', ...
+				'https://one.example|Realm Two|basic|[000001]b3RoZXI6bm90LWEtcmVhbC1wYXNzd29yZA==', ...
+				sOld};
+			tc.writeKeyFile(sKeyFile, lLines);
 
+			% The old line is remarked on, once, when the file is read
 			das3.config('reset');
-			das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false);
-			l = das3.logins;
-			tc.verifyEqual(numel(l), 1);
+			tc.verifyWarning(@() das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false), 'das3:lib');
+			l = das3.credentials;
+			tc.verifyEqual(numel(l), 2);
+			tc.verifyEqual(l(1).server, 'https://one.example');
+			tc.verifyEqual(l(1).realm, 'Realm One');
 			tc.verifyEqual(l(1).user, 'someone');
 			tc.verifyTrue(l(1).saved);
+			tc.verifyFalse(l(1).rejected);
+			tc.verifyEqual(l(2).realm, 'Realm Two');
+			tc.verifyEqual(l(2).user, 'other');
+			tc.verifyTrue(l(2).rejected);
 
+			% Forgetting one rewrites the file and leaves the rest of it
+			n = tc.verifyWarningFree(@() das3.logout(l(2)));
+			tc.verifyEqual(n, 1);
+			sText = fileread(sKeyFile);
+			tc.verifyTrue(contains(sText, '# A note someone left'));
+			tc.verifyTrue(contains(sText, 'https://one.example|Realm One|basic|'));
+			tc.verifyFalse(contains(sText, 'Realm Two'));
+			tc.verifyTrue(contains(sText, sOld));
+
+			das3.config('reset');
+			tc.verifyWarning(@() das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false), 'das3:lib');
+			l = das3.credentials;
+			tc.verifyEqual(numel(l), 1);
 			tc.verifyEqual(das3.logout(l), 1);
-			tc.verifyEmpty(das3.logins);
+			tc.verifyEmpty(das3.credentials);
+			delete(sKeyFile);
+		end
+
+		function logoutPicksTheRealm(tc)
+			% By path, the login forgotten is the one for the realm the
+			% source is kept under, not every login on its server
+			sKeyFile = fullfile(tc.sTmp, 'creds');
+			tc.writeKeyFile(sKeyFile, { ...
+				'https://127.0.0.1:1|Juno Magnetospheric Working Group|basic|[000000]c29tZW9uZTpub3QtYS1yZWFsLXBhc3N3b3Jk', ...
+				'https://127.0.0.1:1|Some Other Mission|basic|[000000]b3RoZXI6bm90LWEtcmVhbC1wYXNzd29yZA==', ...
+				'https://127.0.0.1:2|Not The Note|basic|[000000]c29tZW9uZTpub3QtYS1yZWFsLXBhc3N3b3Jk', ...
+				'https://elsewhere.example|Juno Magnetospheric Working Group|basic|[000000]b3RoZXI6bm90LWEtcmVhbC1wYXNzd29yZA=='});
+			das3.config('reset');
+			das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false);
+			das3.seed(fullfile(tc.sFixDir, 'unreachable_das2.json'));
+			tc.verifyEqual(numel(das3.credentials), 4);
+
+			% Server 1 has one under the catalog's realm.  Server 2 has a
+			% single login under another name, which can only be the one
+			% the source uses: the catalog's note of a realm can be stale.
+			tc.verifyEqual(das3.logout(''), 2);
+			l = das3.credentials;
+			tc.verifyEqual(sort({l.realm}), {'Juno Magnetospheric Working Group', 'Some Other Mission'});
+			tc.verifyEqual(sort({l.server}), {'https://127.0.0.1:1', 'https://elsewhere.example'});
+
+			% Two realms on one server and neither is the catalog's: nothing
+			% goes, and the person is told how to pick
+			tc.writeKeyFile(sKeyFile, { ...
+				'https://127.0.0.1:1|Some Other Mission|basic|[000000]b3RoZXI6bm90LWEtcmVhbC1wYXNzd29yZA==', ...
+				'https://127.0.0.1:1|A Third Mission|basic|[000000]c29tZW9uZTpub3QtYS1yZWFsLXBhc3N3b3Jk'});
+			das3.config('reset');
+			das3.config('userdir', tc.sTmp, 'quiet', true, 'prompt', false);
+			das3.seed(fullfile(tc.sFixDir, 'unreachable_das2.json'));
+			n = tc.verifyWarning(@() das3.logout(''), 'das3:lib');
+			tc.verifyEqual(n, 0);
+			tc.verifyEqual(numel(das3.credentials), 2);
+			das3.logout(das3.credentials);
+			delete(sKeyFile);
+		end
+	end
+
+	methods
+		function writeKeyFile(~, sFile, lLines)
+			% A key file as das2C writes one, readable by its owner only,
+			% which das2C insists on
+			fid = fopen(sFile, 'w');
+			fprintf(fid, '%s\n', lLines{:});
+			fclose(fid);
+			if isunix, system(['chmod 600 "' sFile '"']); end
 		end
 	end
 end

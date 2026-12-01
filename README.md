@@ -113,10 +113,12 @@ is picked up sooner.
 
 A source may ask for a login, and may do so for only some of its data,
 the newest months for one. When it asks, you are prompted. Once the
-server has taken the login it is saved in `~/.das/servers`, the file
-`das_fetch` uses, and not asked for again. `das3.login(PATH, USER, PASS)`
-gives one ahead of time for scripts, `das3.logins` lists them and
-`das3.logout(PATH)` forgets one.
+server has taken the login it is saved in `~/.das/creds`, the file
+`das_fetch` uses, and not asked for again. A login is for a realm on a
+server, a mission's team say, so it then serves every source that server
+keeps under that realm. `das3.login(PATH, USER)` sets one up ahead of
+time: it tries the login against the source and saves it if the server
+takes it. `das3.credentials` lists them and `das3.logout(PATH)` forgets one.
 
 Every function has help: `help das3.get` lists the key spellings and
 options.

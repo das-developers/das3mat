@@ -12,6 +12,7 @@
  *
  * 2026-10-31  CF 5.1  First version
  * 2026-11-29  CF 5.2  Reworked for das2C v3.0.8, adds logins, expire, streams
+ * 2026-11-30  CF 5.2, CP  Credentials per server and realm, version 0.2.0
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -40,7 +41,7 @@
 #include <das3/creds.h>
 #include <das3/xport.h>
 
-#define DAS3MAT_VERSION "0.1.0"
+#define DAS3MAT_VERSION "0.2.0"
 
 /* MATLAB error identifiers.  One per failure class so scripts can catch
  * them by prefix (das3:*) or by kind. */
@@ -155,12 +156,17 @@ mxArray* mxsrc_get(
 /* Forget which servers failed, part of 'reset' */
 void mxsrc_reset(void);
 
+/* A source's name for a person: its catalog URI, or where it was read from
+ * for one loaded as a root file, which has none */
+void mxsrc_called(const DasSrc* pSrc, char* sBuf, size_t uLen);
+
 /* ************************************************************************* */
 /* mx_cred.c: logins */
 
-/* The session's prompt, a dasfn_prompt.  Asks through MATLAB. */
+/* The session's prompt, a dasfn_prompt.  Answers with a login held from
+ * das3.login for the source being asked, else asks through MATLAB. */
 bool mxcred_prompt(
-	void* pUser, const char* sServer, const char* sRealm, const char* sDataset,
+	void* pUser, const char* sServer, const char* sRealm, const char* sUrl,
 	const char* sMessage, char* sUser, size_t uUserSz, char* sPass,
 	size_t uPassSz
 );
@@ -168,20 +174,19 @@ bool mxcred_prompt(
 /* A new gateway call is starting */
 void mxcred_begin(void);
 
-/* The gateway call is over.  Logins the user typed at a prompt during it
- * are saved if the call worked and the server did not refuse them. */
+/* The call is about to ask a source for data and this is its catalog name,
+ * for the prompt to show.  Forgotten when the call ends. */
+void mxcred_asking(const char* sWhat);
+
+/* The call failed on a 401.  If that was a saved login being refused, the
+ * end of the call writes the mark to the key file. */
+void mxcred_refusal(void);
+
+/* The gateway call is over.  Logins a server took during it are saved, and
+ * ones typed at a prompt that a server refused are dropped. */
 void mxcred_settle(bool bOk);
 
-/* Would a request to this URL carry a login from das3.login that no server
- * has yet been seen to take?  If so the caller sends the request with no
- * logins first, to learn whether the server asks for one at all. */
-bool mxcred_waiting(const char* sUrl);
-
-/* The server at this URL asked for a login and then answered with data.
- * The waiting logins that apply to it are saved. */
-void mxcred_accepted(const char* sUrl);
-
-/* Forget the logins waiting to be proven, part of 'reset' */
+/* Forget the logins waiting to be proven or asked for, part of 'reset' */
 void mxcred_reset(void);
 
 /* The catalog session is being replaced and pTo is its manager.  Logins
@@ -189,15 +194,18 @@ void mxcred_reset(void);
  * frees afterwards. */
 void mxcred_carry(const DasCredMgr* pFrom, DasCredMgr* pTo);
 
-/* das3mex('login', path, user, pass) -> number of servers it was set for */
-mxArray* mxcred_login(const char* sPath, const char* sUser, const char* sPass);
+/* das3mex('login', path, user, pass, ask) -> number of servers that took
+ * it.  With bAsk the person is asked for what is not given, the password
+ * at least, and pPass is not used.  pPass is text, taken as an mxArray so
+ * the password is copied out only once nothing can raise. */
+mxArray* mxcred_login(const char* sPath, const char* sUser, const mxArray* pPass, bool bAsk);
 
-/* das3mex('logins') -> struct array */
-mxArray* mxcred_logins(void);
+/* das3mex('credentials') -> struct array */
+mxArray* mxcred_credentials(void);
 
-/* das3mex('logout', path) or das3mex('logout', server, realm, dataset)
+/* das3mex('logout', path) or das3mex('logout', server, realm)
  * -> number of logins forgotten.  sRealm NULL selects the first form. */
-mxArray* mxcred_logout(const char* sPathOrServer, const char* sRealm, const char* sDataset);
+mxArray* mxcred_logout(const char* sPathOrServer, const char* sRealm);
 
 /* ************************************************************************* */
 /* mx_ds.c: streams as MATLAB structs */

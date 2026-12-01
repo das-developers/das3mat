@@ -13,6 +13,7 @@
  * 2026-10-31  CF 5.1      First version: catalog nodes and sources as structs
  * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8, adds server failover,
  *                         get into memory
+ * 2026-11-30  CF 5.2, CP  Requests no longer go out bare first for a login
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -526,7 +527,7 @@ static DasReq* mkReq(const DasSrc* pSrc, const mxArray* pKeys, bool bQuiet)
 
 /* The source's name for results: its catalog URI, or where it was read
    from for one loaded as a root file, which has none */
-static void srcCalled(const DasSrc* pSrc, char* sBuf, size_t uLen)
+void mxsrc_called(const DasSrc* pSrc, char* sBuf, size_t uLen)
 {
 	const char* s = DasSrc_path(pSrc);
 	if((s == NULL) || (s[0] == '\0')) s = DasSrc_url(pSrc);
@@ -617,7 +618,7 @@ mxArray* mxsrc_explain(const char* sPath, const mxArray* pKeys, const mxArray* p
 	}
 
 	char sSrcUri[DAS3MEX_PATH_SZ];
-	srcCalled(pSrc, sSrcUri, sizeof(sSrcUri));
+	mxsrc_called(pSrc, sSrcUri, sizeof(sSrcUri));
 
 	const char* aF[] = {"source", "label", "mime", "ok", "why", "keys", "raw"};
 	mxArray* pS = mx_struct(sizeof(aF)/sizeof(aF[0]), aF);
@@ -743,18 +744,8 @@ static DasHttpResp* catNewResp(
 		}
 		daslog_debugf("Request URL: %s", sUrl);
 
-		/* A login from das3.login that no server has taken yet: ask without
-		   it first.  Only a server that then says 401 is one whose answer to
-		   the second ask says anything about the login, see mx_cred.c.  One
-		   extra round trip, once per login. */
 		del_DasHttpResp(pRes);
-		bool bBare = mxcred_waiting(sUrl);
-		pRes = new_DasHttpResp_get(sUrl, DasCat_agent(pCat), bBare ? NULL : DasCat_credMgr(pCat), rConSec);
-		if(bBare && (pRes != NULL) && (DasHttpResp_code(pRes) == 401)){
-			del_DasHttpResp(pRes);
-			pRes = new_DasHttpResp_get(sUrl, DasCat_agent(pCat), DasCat_credMgr(pCat), rConSec);
-			if((pRes != NULL) && DasHttpResp_isOk(pRes)) mxcred_accepted(sUrl);
-		}
+		pRes = new_DasHttpResp_get(sUrl, DasCat_agent(pCat), DasCat_credMgr(pCat), rConSec);
 		if(pRes == NULL) return NULL;   /* out of memory, logged */
 		*puBase = uBase;
 
@@ -798,8 +789,9 @@ mxArray* mxsrc_get(
 	if(pReq == NULL){ del_DasSrc(pSrc); das3mex_raise(ERRID_QUERY, NULL); }
 
 	char sSrcUri[DAS3MEX_PATH_SZ];
-	srcCalled(pSrc, sSrcUri, sizeof(sSrcUri));
+	mxsrc_called(pSrc, sSrcUri, sizeof(sSrcUri));
 	if(!bQuiet) mexPrintf("das3: getting %s\n", sSrcUri);
+	mxcred_asking(sSrcUri);   /* should the server want a login */
 
 	/* No file named means the stream is wanted in memory */
 	bool bMemory = (sOut == NULL) || (sOut[0] == '\0');
@@ -828,6 +820,7 @@ mxArray* mxsrc_get(
 			sErrId = ERRID_SERVER;
 			if((nCode == 401)||(nCode == 403)) sErrId = ERRID_AUTH;
 			else if(nCode == 400) sErrId = ERRID_QUERY;
+			if(nCode == 401) mxcred_refusal();
 			const char* sErr = DasHttpResp_error(pRes);
 			snprintf(sMsg, sizeof(sMsg), "%s%s", sErr ? sErr : "Request failed", (nCode != 400) ? "" :
 			         ".  The server rejected the query; das3.source lists the keys this source takes");
