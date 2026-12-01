@@ -3,3 +3,6 @@ co_notes
 +das3/private/*.mex*
 *~
 *.asv
+build.*
+dist
+dist.*

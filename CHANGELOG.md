@@ -5,6 +5,19 @@ das3mat reads das catalogs and das streams into MATLAB through das2C.
 Newest release first.
 
 
+## Unreleased
+
+### Build
+
+- `make dist` and `make package` gather a release and write the MATLAB
+  add-on file, `dist/das3mat-<version>.mltbx`.
+
+- Build and packaging instructions are in `BUILDING.md`.
+
+- Linux build trees are named for the distribution, `build.rocky9.x86_64`
+  for one, and the mex file is copied from there into `+das3/private`.
+
+
 ## 0.2.0 - 2026-12-01
 
 Built on das2C 3.0.9.

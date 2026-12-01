@@ -7,23 +7,15 @@ protocol.
 
 ## Build
 
-Requires GNU make, a C compiler mex knows about, curl, perl, and the
-expat and zlib development packages. MATLAB R2020b or later.
-
 ```bash
 git clone --recursive <this repo>
 make                 # builds deps/das2C, then +das3/private/das3mex.mexa64
 make test            # the unit tests, some of which need the network
-make test_offline    # only the ones that don't
-make MATLAB_ROOT=/opt/MATLAB/R2024a   # if the guess is wrong
 ```
 
-das2C is built without its FFT code, so FFTW is not needed and is not
-linked; MATLAB has its own `fft`.
-
-On Linux the first build downloads the OpenSSL source (53 MB) and builds
-it into the mex file, so the file does not depend on the OpenSSL of the
-machine it runs on. `make distclean` does not remove the download.
+[BUILDING.md](BUILDING.md), in the source repository, has the
+requirements, the other make targets, what is inside the mex file, and
+how a release is packaged as a MATLAB add-on.
 
 ## Examples
 
