@@ -17,6 +17,9 @@ Newest release first.
 - Linux build trees are named for the distribution, `build.rocky9.x86_64`
   for one, and the mex file is copied from there into `+das3/private`.
 
+- The Apple silicon mex file builds with OpenSSL inside, targeting MacOS
+  12.6; tested on MacOS 15.6 with R2026b.
+
 
 ## 0.2.0 - 2026-12-01
 
