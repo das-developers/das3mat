@@ -20,6 +20,9 @@ Newest release first.
 - The Apple silicon mex file builds with OpenSSL inside, targeting MacOS
   12.6; tested on MacOS 15.6 with R2026b.
 
+- Mac build trees are named for the deployment target, `macos12.arm64`,
+  and `make dist` works there.
+
 
 ## 0.2.0 - 2026-12-01
 

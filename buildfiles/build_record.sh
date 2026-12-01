@@ -17,13 +17,12 @@
 #            one mex file for all of Linux, so the build on the oldest C
 #            library is the one that loads in the most places.
 #
-# The Linux section below is the only one written.  On other systems the
-# common keys are printed and the keys that describe what the mex file needs
-# are absent.
+# There are Linux and MacOS sections.  On other systems the common keys are
+# printed and the keys that describe what the mex file needs are absent.
 
 # History
 #
-# 2026-12-01  CF 5.2, CP  First version
+# 2026-12-01  CF 5.2, CO 5.5, CP  First version, Linux and MacOS
 #
 # CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -89,6 +88,19 @@ Linux)
 	# Shared libraries to be found at load time, less the ones MATLAB
 	# brings itself
 	put needs "$(objdump -p "$sMex" | awk '/NEEDED/ {print $2}' | grep -v -E '^lib(mx|mex|mat)\.so' | tr '\n' ' ' | sed 's/ $//')"
+	;;
+Darwin)
+	put os       "$(sw_vers -productName) $(sw_vers -productVersion)"
+	put compiler "$(${CC:-cc} --version 2>/dev/null | head -n 1)"
+	put sdk      "$(xcrun --show-sdk-version 2>/dev/null)"
+
+	# The oldest MacOS the mex file is built for, its deployment target.
+	# MATLAB's libraries carry their release's floor on top of it.
+	put macos_min "$(otool -l "$sMex" | awk '$1 == "minos" {print $2; exit}')"
+
+	# Shared libraries to be found at load time, less the ones MATLAB
+	# brings itself
+	put needs "$(otool -L "$sMex" | tail -n +2 | awk '{print $1}' | grep -v -E 'lib(mx|mex|mat)\.dylib$' | tr '\n' ' ' | sed 's/ $//')"
 	;;
 *)
 	put os       "$(uname -sr)"
