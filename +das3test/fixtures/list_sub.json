@@ -1,0 +1,20 @@
+{
+	"type": "Catalog",
+	"version": "0.5",
+	"label": "Sub",
+	"title": "A catalog below, mounted from list_sub.json",
+	"catalog": {
+		"beta": {
+			"type": "SourceSet",
+			"label": "Beta",
+			"title": "An item one catalog down",
+			"urls": [ "https://127.0.0.1:1/top/sub/beta.json" ]
+		},
+		"gamma": {
+			"type": "Collection",
+			"label": "Gamma",
+			"title": "An item of another type",
+			"urls": [ "https://127.0.0.1:1/top/sub/gamma.json" ]
+		}
+	}
+}

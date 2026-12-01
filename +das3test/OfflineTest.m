@@ -10,7 +10,9 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 	%
 	% 2026-10-31  CF 5.1  First version
 	% 2026-11-29  CF 5.2  Adds seed, mount, login and expire tests
-	% 2026-11-30  CF 5.2, CP  Logins per server and realm, tried before kept
+	% 2026-11-30  CF 5.2, CP  Logins per server and realm, tried before kept;
+	%                         das3.list
+	% 2026-12-01  CF 5.2, CP  A DOI as a catalog name
 	%
 	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -209,6 +211,68 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyEqual(n.type, 'SourceSet');
 		end
 
+		function list(tc)
+			% Two catalogs from files, a third that can't be had, and items
+			% at both levels.  Items are not loaded, so theirs need no files.
+			das3.seed(fullfile(tc.sFixDir, 'list_top.json'), 'test:/top');
+			das3.mount(fullfile(tc.sFixDir, 'list_sub.json'), 'test:/top/sub');
+
+			L = tc.verifyWarning(@() das3.list(''), 'das3:list');
+			tc.verifySize(L, [4 1]);
+			tc.verifyEqual({L.path}, {'test:/top/alpha', 'test:/top/sub/beta', ...
+				'test:/top/sub/gamma', 'test:/top/omega'});
+			tc.verifyEqual(L(2).uri, 'tag:das2.org,2012:test:/top/sub/beta');
+			tc.verifyEqual({L.type}, {'SourceSet', 'SourceSet', 'Collection', 'SourceSet'});
+			tc.verifyEqual(L(4).title, 'An item listed after the catalogs');
+			tc.verifyTrue(all(structfun(@ischar, L(1))));
+
+			% Named in full or under the seed, the same place
+			tc.verifyEqual({das3.list('sub').path}, {L(2:3).path});
+			tc.verifyEqual(das3.list('test:/top/sub'), L(2:3));
+
+			% Printed: one line each, types shown since they differ
+			warning('off', 'das3:list');
+			cOff = onCleanup(@() warning('on', 'das3:list'));
+			sTxt = evalc('das3.list('''')');
+			tc.verifyTrue(contains(sTxt, 'test:/top/sub/gamma  Collection  An item of another type'));
+			tc.verifyTrue(contains(sTxt, '4 items in 2 catalogs, 1 catalog passed over'));
+			clear cOff
+
+			% With a file standing in for the missing catalog nothing is
+			% passed over
+			das3.mount(fullfile(tc.sFixDir, 'list_sub.json'), 'test:/top/gone');
+			L = tc.verifyWarningFree(@() das3.list(''));
+			tc.verifyEqual(numel(L), 6);
+			tc.verifyEqual(L(4).path, 'test:/top/gone/beta');
+
+			tc.verifyError(@() das3.list(), 'das3:argcheck');
+			tc.verifyError(@() das3.list(7), 'das3:argcheck');
+			tc.verifyError(@() das3.list('test:/top/nothing'), 'das3:node');
+		end
+
+		function namesInAnotherScheme(tc)
+			% Catalog names are URIs of any scheme, which the help and the
+			% examples say with a DOI as the example.  10.5555 is the DOI
+			% prefix set aside for examples.
+			das3.mount(fullfile(tc.sFixDir, 'list_sub.json'), 'doi:10.5555/cat');
+			tc.verifyEqual(das3.node('doi:10.5555/cat').uri, 'doi:10.5555/cat');
+			L = das3.list('doi:10.5555/cat');
+			tc.verifyEqual({L.path}, {'doi:10.5555/cat/beta', 'doi:10.5555/cat/gamma'});
+			tc.verifyEqual({L.uri}, {L.path});
+		end
+
+		function listOneItem(tc)
+			% A path that is an item lists itself and loads nothing below
+			sUri = 'site:/uiowa/tracers/tracers-2/spice/geomagcoords';
+			das3.mount(fullfile(tc.sFixDir, 'geomagcoords.json'), sUri);
+			L = das3.list(sUri);
+			tc.verifySize(L, [1 1]);
+			tc.verifyEqual(L.path, sUri);
+			tc.verifyEqual(L.type, 'SourceSet');
+			sTxt = evalc('das3.list(sUri)');
+			tc.verifyTrue(contains(sTxt, '1 item in 0 catalogs'));
+		end
+
 		function sourceFromFile(tc)
 			% A source node file as a root: no URI, but the form is all there
 			sFile = fullfile(tc.sFixDir, 'juno_wav_survey_das2.json');
@@ -268,6 +332,11 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyEqual(k(r, 'coords.time.min'), '2018-10-28T21:00');
 			tc.verifyEqual(r.mime, 'application/vnd.das2.das2stream');
 			tc.verifyTrue(all(strcmp({r.keys.verdict}, 'ok')));
+
+			% With no output it is printed, not returned
+			sTxt = evalc('das3.get('''', ''dryrun'', true)');
+			tc.verifyTrue(contains(sTxt, 'Status:   ok'));
+			tc.verifyFalse(contains(sTxt, 'ans ='));
 
 			% A range shortcut expands into derived entries for min and max
 			r = das3.get('', 'time', {'2021-02-21', datetime(2021, 2, 22)}, 'keep_spikes', 'dryrun', true);

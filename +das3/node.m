@@ -15,6 +15,14 @@ function [sNode] = node(sPath)
 %   https://host/some/node.json       a node by direct URL
 %   ./local_node.json                 a node file on disk
 %
+% Catalog names are URIs (RFC 3986) of the kind that name a thing without
+% saying which server has it, so a path keeps working when its data
+% moves.  The das catalog's names are in the 'tag' scheme of RFC 4151,
+% which needs no central authority: whoever held das2.org in 2012 may
+% coin names under tag:das2.org,2012:, and other groups do the same under
+% their own domains.  Names in other URI schemes, a DOI for one, are
+% looked up the same way.
+%
 % Names are taken as written.  A name does not end with the separator its
 % children are joined by: 'site:/uiowa', not 'site:/uiowa/'.  The one
 % exception is 'site:/' by itself, which lists the sites.
@@ -36,6 +44,7 @@ function [sNode] = node(sPath)
 %
 % 2026-10-31  CF 5.1  First version
 % 2026-11-29  CF 5.2  Full catalog names and the site: shorthand
+% 2026-12-01  CF 5.2, CP  Says what kind of name a path is
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 

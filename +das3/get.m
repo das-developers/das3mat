@@ -6,6 +6,7 @@ function [varargout] = get(sPath, varargin)
 %   das3.get(PATH, KEY, VALUE, ...)              print what came back
 %   info = das3.get(PATH, ..., 'file', FILE)     response body to a file
 %   info = das3.get(PATH, ..., 'dryrun', true)   resolve only, no network
+%   das3.get(PATH, ..., 'dryrun', true)          print what it resolved to
 %
 % PATH is a catalog path, see das3.node.  With no keys at all the source's
 % example 0 is run, so a bare das3.get(PATH) always yields something.
@@ -222,13 +223,19 @@ function [varargout] = get(sPath, varargin)
 % 2026-10-31  CF 5.1      First version, as das3.query
 % 2026-11-29  CF 5.2, CP  Renamed das3.get; a dry run says ok and why;
 %                         returns datasets in memory
+% 2026-11-30  CF 5.2, CP  A dry run with no output prints the readable form
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
 	[lKeys, sOpts, sLocal] = reqargs(varargin{:});
 
 	if sLocal.dryrun
-		varargout{1} = das3mex('explain', char(sPath), lKeys, sOpts);
+		r = das3mex('explain', char(sPath), lKeys, sOpts);
+		if nargout == 0
+			das3.show(r);
+			return
+		end
+		varargout{1} = r;
 		return
 	end
 	if ~isempty(sLocal.file)

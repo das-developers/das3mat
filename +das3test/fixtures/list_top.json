@@ -1,0 +1,32 @@
+{
+	"type": "Catalog",
+	"version": "0.5",
+	"label": "Top",
+	"title": "The top catalog of the das3.list tests",
+	"catalog": {
+		"alpha": {
+			"type": "SourceSet",
+			"label": "Alpha",
+			"title": "An item in the top catalog",
+			"urls": [ "https://127.0.0.1:1/top/alpha.json" ]
+		},
+		"sub": {
+			"type": "Catalog",
+			"label": "Sub",
+			"title": "A catalog below, mounted from list_sub.json",
+			"urls": [ "https://127.0.0.1:1/top/sub.json" ]
+		},
+		"gone": {
+			"type": "Catalog",
+			"label": "Gone",
+			"title": "A catalog whose server does not answer",
+			"urls": [ "https://127.0.0.1:1/top/gone.json" ]
+		},
+		"omega": {
+			"type": "SourceSet",
+			"label": "Omega",
+			"title": "An item listed after the catalogs",
+			"urls": [ "https://127.0.0.1:1/top/omega.json" ]
+		}
+	}
+}

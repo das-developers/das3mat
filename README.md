@@ -25,6 +25,33 @@ On Linux the first build downloads the OpenSSL source (53 MB) and builds
 it into the mex file, so the file does not depend on the OpenSSL of the
 machine it runs on. `make distclean` does not remove the download.
 
+## Examples
+
+The scripts in `examples/` are a tutorial. Each one picks up where the
+last ends, and none of them needs a login.
+
+| Script | What it shows |
+|---|---|
+| `ex01_cat_list.m` | Finding data sources in the catalog |
+| `ex02_src_info.m` | What a data source offers, and checking a request before sending it |
+| `ex03_first_plot.m` | Reading data and plotting it: lines, a spectrum, a spectrogram |
+
+They are meant to be taken a step at a time as live scripts:
+
+1. `addpath('/path/to/das3mat')`, then go to the `examples` folder.
+2. In the Current Folder browser, right-click `ex01_cat_list.m` and
+   choose **Open as Live Script**. Opening the file in the Editor offers
+   the same in a banner above the code.
+3. On the Live Editor tab press **Run and Advance**. It runs the section
+   the cursor is in, shows that section's output, plots included, and
+   moves to the next. Read the text, look at the output, press it again.
+4. Change something and rerun a section: the path to list, the source,
+   the time range.
+
+They are ordinary `.m` files, so typing `ex01_cat_list` runs one from top
+to bottom, and they read well in any editor. If you save one from the
+Live Editor it is written as a separate `.mlx` file beside the original.
+
 ## Use
 
 ```matlab
@@ -34,6 +61,7 @@ das3.node                                     % the root of the das catalog
 das3.node('site:/')                           % the sites
 das3.node('site:/uiowa/juno/wav')             % a catalog's children
 das3.node('site:/uiowa/juno/wav/survey')      % a source: examples and keys
+das3.list('site:/uiowa/juno')                 % every source under a point
 
 s = das3.source('site:/uiowa/juno/wav/survey');  % the same as a struct
 das3.show(s)                                     % printed again
@@ -93,6 +121,12 @@ Paths are catalog names, not web addresses. `site:` is short for
 `tag:das2.org,2012:site:`, the part of the das catalog where sites publish
 their data. Which server answers a request is the catalog's business: a
 source may list several, and one that is down is passed over.
+
+Catalog names are URIs ([RFC 3986](https://www.rfc-editor.org/rfc/rfc3986)).
+The das catalog's are in the `tag` scheme of
+[RFC 4151](https://www.rfc-editor.org/rfc/rfc4151), which lets anyone who
+has held a domain name coin names under it with no central authority to
+ask. Names in other URI schemes work too, a DOI for one.
 
 ```matlab
 das3.seed('site:/uiowa/tracers')              % start paths lower down

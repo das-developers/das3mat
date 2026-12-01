@@ -11,7 +11,7 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 	% 2026-10-31  CF 5.1  First version
 	% 2026-11-29  CF 5.2  Failover and login tests against the live servers,
 	%                     data into memory
-	% 2026-11-30  CF 5.2, CP  das3.login tries the login itself
+	% 2026-11-30  CF 5.2, CP  das3.login tries the login itself; das3.list
 	%
 	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -92,6 +92,22 @@ classdef (TestTags = {'network'}) NetworkTest < matlab.unittest.TestCase
 				tc.verifyEqual(e.identifier, 'das3:node');
 				tc.verifyTrue(contains(e.message, 'site:/'));
 			end
+		end
+
+		function listBranch(tc)
+			% Only catalogs are loaded; items come from what their catalog
+			% says of them
+			L = das3.list('site:/uiowa/juno/ephemeris');
+			tc.verifyGreaterThan(numel(L), 3);
+			tc.verifyTrue(all(startsWith({L.path}, 'site:/uiowa/juno/ephemeris/')));
+			tc.verifyTrue(any(strcmp({L.path}, 'site:/uiowa/juno/ephemeris/jovicentric')));
+			tc.verifyTrue(all(strcmp({L.type}, 'SourceSet')));
+
+			% A listed path is what the other functions take
+			tc.verifyEqual(das3.node(L(1).path).uri, L(1).uri);
+
+			% Deeper: more than one catalog under the point
+			tc.verifyGreaterThan(numel(das3.list('site:/uiowa/juno')), numel(L));
 		end
 
 		function nodeCacheShared(tc)
