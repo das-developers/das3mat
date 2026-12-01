@@ -1,0 +1,47 @@
+# das3mat changes
+
+das3mat reads das catalogs and das streams into MATLAB through das2C.
+
+Newest release first.
+
+
+## 0.2.0 - 2026-12-01
+
+Built on das2C 3.0.9.
+
+### Behavior
+
+- Credentials are kept by server and realm in `~/.das/creds`, so one login
+  serves every source a server keeps under that realm.
+
+- `das3.login` tries the credentials on the source and saves them only if
+  the server takes them.
+
+- Login prompts name the catalog path and the realm, not the server.
+
+- A dry run of `das3.get` with no output prints the readable form.
+
+### API
+
+- `das3.list` lists every item under a catalog path.
+
+- `das3.credentials` replaces `das3.logins`.
+
+- `das3.logout` takes a catalog path, or records from `das3.credentials`.
+
+### Examples
+
+- `examples/` holds a three part tutorial: finding sources, what a source
+  offers, and a first plot.
+
+
+## 0.1.0 - 2026-11-30
+
+Not tagged, ends at commit 30705d3.  Built on das2C 3.0.8 plus four commits.
+
+- Catalog: `das3.node`, `source`, `seed`, `mount`, `expire`, and logins.
+
+- Data: `das3.get` and `das3.read` into memory, record index last, vectors
+  whole.
+
+- The Linux mex file has OpenSSL inside.
