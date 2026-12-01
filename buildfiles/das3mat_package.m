@@ -33,6 +33,9 @@ function [sInfo] = das3mat_package(varargin)
 %
 %   * a mex file was built from the gateway source and the das2C commit of
 %     this tree, and from committed source
+%   * a mex file is the one its BUILD.txt was written for, by sha256.  The
+%     dist folders are carried between machines by hand, and this catches
+%     a stale or partial copy.
 %   * the files that go in the toolbox have no uncommitted changes
 
 % History
@@ -45,8 +48,17 @@ function [sInfo] = das3mat_package(varargin)
 	% version replaces an earlier one only while it stays the same.
 	IDENT = 'd19b634b-84b9-4a12-b8e4-632c3001d32a';
 
-	% The oldest release the tests have been run under
-	MIN_RELEASE = 'R2021a';
+	% MATLAB will not install the toolbox on a release older than this, so
+	% it is the release the MATLAB code needs and no newer.  The code keeps
+	% to functions present in R2017b: isfile and vecnorm arrived then, and
+	% contains, endsWith, newline, isstring and adding arrays of unlike size
+	% in R2016b.  The compiled gateway asks less of MATLAB than that.
+	%
+	% WATCH FOR: a function or syntax newer than R2017b in +das3 or
+	% examples raises this floor.  Either do without it or change the
+	% release here and in BUILDING.md.  Tests run under R2021a and later, so
+	% they do not catch one.
+	MIN_RELEASE = 'R2017b';
 
 	% What goes in the toolbox, as git pathspecs
 	PARTS = '+das3 examples README.md CHANGELOG.md LICENSE';
@@ -143,6 +155,14 @@ function [sInfo] = das3mat_package(varargin)
 		if ~isfield(s.rec, 'src_tree') || ~strcmp(s.rec.src_tree, sSrc)
 			cProblem{end + 1} = sprintf(['the mex file in %s is not of this gateway ' ...
 				'source (src_tree %s, this tree %s)'], sName, field(s.rec, 'src_tree'), sSrc); %#ok<AGROW>
+		end
+		sSum = sha256(fullfile(s.folder, s.rec.mexfile));
+		if isempty(sSum)
+			warning('das3mat:package', 'No Java here, the sha256 of %s was not checked', sName);
+		elseif ~strcmpi(sSum, field(s.rec, 'sha256'))
+			cProblem{end + 1} = sprintf(['the mex file in %s is not the one its ' ...
+				'BUILD.txt records (sha256 %s, the record says %s)'], sName, sSum, ...
+				field(s.rec, 'sha256')); %#ok<AGROW>
 		end
 		if ~isfield(s.rec, 'das2c_commit') || ~strcmp(s.rec.das2c_commit, sDas2C)
 			cProblem{end + 1} = sprintf(['the mex file in %s is not of this das2C ' ...
@@ -277,6 +297,18 @@ function [iLow] = lowest(cVer)
 	iLow = iOrd(1);
 end
 
+% The sha256 of a file as lower case hex, '' where MATLAB has no Java
+function [sHex] = sha256(sFile)
+	sHex = '';
+	if ~usejava('jvm'), return; end
+	f = fopen(sFile, 'r');
+	a = fread(f, Inf, '*uint8');
+	fclose(f);
+	md = java.security.MessageDigest.getInstance('SHA-256');
+	md.update(a);
+	sHex = lower(reshape(dec2hex(typecast(md.digest(), 'uint8'), 2)', 1, []));
+end
+
 function [s] = field(rec, sName)
 	s = '(none)';
 	if isfield(rec, sName), s = rec.(sName); end
@@ -304,12 +336,19 @@ function [sLine] = supportLine(s)
 	case 'mexw64'
 		sLine = sprintf('Windows x86_64: built on %s with MATLAB %s.', ...
 			field(rec, 'os'), field(rec, 'matlab'));
-	case 'mexmaca64'
-		sLine = sprintf('macOS, Apple silicon: built on %s with MATLAB %s.', ...
-			field(rec, 'os'), field(rec, 'matlab'));
-	case 'mexmaci64'
-		sLine = sprintf('macOS, Intel: built on %s with MATLAB %s.', ...
-			field(rec, 'os'), field(rec, 'matlab'));
+	case {'mexmaca64', 'mexmaci64'}
+		% On a Mac the deployment target the file was built for sets the
+		% floor, not the machine that built it
+		sKind = 'Apple silicon';
+		if strcmp(s.ext, 'mexmaci64'), sKind = 'Intel'; end
+		if isfield(rec, 'macos_min') && ~isempty(rec.macos_min)
+			sLine = sprintf(['macOS, %s: for macOS %s or later.  Built on %s ' ...
+				'with MATLAB %s.'], sKind, rec.macos_min, field(rec, 'os'), ...
+				field(rec, 'matlab'));
+		else
+			sLine = sprintf('macOS, %s: built on %s with MATLAB %s.', sKind, ...
+				field(rec, 'os'), field(rec, 'matlab'));
+		end
 	otherwise
 		sLine = sprintf('%s: built on %s with MATLAB %s.', s.ext, ...
 			field(rec, 'os'), field(rec, 'matlab'));

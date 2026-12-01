@@ -9,7 +9,7 @@ page covers building that file from source and packaging a release.
 - GNU make and a C compiler mex knows about
 - curl and perl, for the OpenSSL build
 - the expat and zlib development packages
-- MATLAB R2020b or later
+- MATLAB R2017b or later, tested with R2021a through R2026b
 
 das2C comes along as a git submodule in `deps/das2C`, so clone with
 `--recursive`, or run `git submodule update --init` in a clone made
@@ -34,8 +34,24 @@ the guess is wrong:
 make MATLAB_ROOT=/opt/MATLAB/R2024a
 ```
 
-A mex file is promised to load in the MATLAB release that built it and in
-later ones, so build with the oldest release you mean to support.
+### Which MATLAB releases
+
+The mex file is not what limits the release. The gateway is written to
+MATLAB's long-standing C interface, and a file built by R2024b runs in
+R2021a. MathWorks promises a mex file only for the release that built it
+and later ones, so try an older release before claiming it.
+
+The MATLAB code sets the floor, at R2017b. It uses `isfile` and
+`vecnorm`, which arrived then, and `contains`, `endsWith`, `newline` and
+`isstring` from R2016b. The add-on file states R2017b as its minimum, and
+MATLAB will not install it on anything older.
+
+To keep that true, new code in `+das3/` and `examples/` stays with
+functions and syntax present in R2017b. The tests run under R2021a and
+later, so they do not catch a newer one; the "Introduced in" line at the
+foot of a function's reference page says when it arrived. If a newer
+function is worth having, raise the release in
+`buildfiles/das3mat_package.m` and here.
 
 ### What goes into the mex file
 
@@ -122,6 +138,9 @@ Rules it follows:
 - **A mex file must be of this source.** One built from other gateway
   source or another das2C commit is refused, as is one built from
   uncommitted source.
+- **A mex file must be the one its record describes.** Its sha256 is
+  compared with `BUILD.txt`, which catches a stale or partial copy of a
+  folder carried between machines.
 - **Toolbox files must be committed.**
 - **Platforms are set from the mex files present**, so a package with
   only a Linux file installs only on Linux.

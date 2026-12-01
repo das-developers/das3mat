@@ -7,6 +7,11 @@ Newest release first.
 
 ## Unreleased
 
+### Behavior
+
+- On a platform with no compiled gateway the error is `das3:nomex`, which
+  names the platform and the file it needs.
+
 ### Build
 
 - `make dist` and `make package` gather a release and write the MATLAB
