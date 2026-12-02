@@ -13,6 +13,7 @@
  * 2026-10-31  CF 5.1  First version
  * 2026-11-29  CF 5.2  Reworked for das2C v3.0.8, adds logins, expire, streams
  * 2026-11-30  CF 5.2, CP  Credentials per server and realm, version 0.2.0
+ * 2026-12-02  CF 5.2, CP  Version 0.2.1
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -41,7 +42,7 @@
 #include <das3/creds.h>
 #include <das3/xport.h>
 
-#define DAS3MAT_VERSION "0.2.0"
+#define DAS3MAT_VERSION "0.2.1"
 
 /* MATLAB error identifiers.  One per failure class so scripts can catch
  * them by prefix (das3:*) or by kind. */
