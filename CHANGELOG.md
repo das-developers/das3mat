@@ -5,7 +5,7 @@ das3mat reads das catalogs and das streams into MATLAB through das2C.
 Newest release first.
 
 
-## Unreleased
+## 0.2.1 - 2026-12-02
 
 ### Behavior
 
