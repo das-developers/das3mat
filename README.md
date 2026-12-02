@@ -5,7 +5,11 @@ library: stream values straight into RAM from servers using flexible
 catalog nodes. No URLs embedded in user code, no hard-locked server
 protocol.
 
+[![View das3mat on File Exchange](https://www.mathworks.com/matlabcentral/images/matlab-file-exchange.svg)](https://www.mathworks.com/matlabcentral/fileexchange/185354-das3mat)
+
 ![MATLAB Live Script das3mat screenshot](docs/das3mat_live_script.png)
+
+[Open in MATLAB Online](https://matlab.mathworks.com/open/fileexchange/v1?id=185354)
 
 ## Build
 
