@@ -28,6 +28,10 @@ Newest release first.
 - Mac build trees are named for the deployment target, `macos12.arm64`,
   and `make dist` works there.
 
+- The Windows mex file builds with Visual C++ and nmake,
+  `buildfiles\windows.mak`, with OpenSSL, expat, zlib and pthreads4w inside;
+  tested on Windows 11 with R2022a and R2022b.
+
 
 ## 0.2.0 - 2026-12-01
 

@@ -14,6 +14,7 @@
  * 2026-11-29  CF 5.2, CP  Rewritten for das2C v3.0.8, adds server failover,
  *                         get into memory
  * 2026-11-30  CF 5.2, CP  Requests no longer go out bare first for a login
+ * 2026-12-01  CO 5.5, CP  Builds with MSVC
  *
  * CF - Claude Fable, CO - Claude Opus, CP - C. Piker
  */
@@ -32,7 +33,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
-#include <strings.h>
 #include <inttypes.h>
 #include <time.h>
 
@@ -41,6 +41,13 @@
 #include <das3/xport.h>
 
 #include "das3mex.h"
+
+/* MSVC has no strings.h, the same call is _strnicmp there */
+#ifdef _WIN32
+#define strncasecmp _strnicmp
+#else
+#include <strings.h>
+#endif
 
 /* ************************************************************************* */
 /* Small helpers */
