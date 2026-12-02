@@ -5,7 +5,7 @@ library: stream values straight into RAM from servers using flexible
 catalog nodes. No URLs embedded in user code, no hard-locked server
 protocol.
 
-![MATLAB Live Script das3mat screenshot](doc/das3mat_live_script.png)
+![MATLAB Live Script das3mat screenshot](docs/das3mat_live_script.png)
 
 ## Build
 
