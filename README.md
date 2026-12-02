@@ -15,7 +15,7 @@ make                 # builds deps/das2C, then +das3/private/das3mex.mexa64
 make test            # the unit tests, some of which need the network
 ```
 
-[BUILDING.md](BUILDING.md), in the source repository, has the
+[docs/building.md](docs/building.md), in the source repository, has the
 requirements, the other make targets, what is inside the mex file, and
 how a release is packaged as a MATLAB add-on.
 
@@ -30,12 +30,19 @@ last ends, and none of them needs a login.
 | `ex02_src_info.m` | What a data source offers, and checking a request before sending it |
 | `ex03_first_plot.m` | Reading data and plotting it: lines, a spectrum, a spectrogram |
 
-They are meant to be taken a step at a time as live scripts:
+Installed as an add-on, das3mat opens a getting-started page that draws a
+first plot. `open das3_getting_started.mlx` brings that page back.
 
-1. `addpath('/path/to/das3mat')`, then go to the `examples` folder.
-2. In the Current Folder browser, right-click `ex01_cat_list.m` and
-   choose **Open as Live Script**. Opening the file in the Editor offers
-   the same in a banner above the code.
+The scripts are meant to be taken a step at a time as live scripts:
+
+1. Run `das3.examples`. It copies the scripts to a folder named
+   `das3_examples` in the current folder and opens the first one. An
+   installed add-on is kept in a folder MATLAB does not show, and the
+   copies are yours to change. `das3.examples('some/folder')` puts them
+   elsewhere.
+2. In the Current Folder browser, open that folder, right-click
+   `ex01_cat_list.m` and choose **Open as Live Script**. Opening the
+   file in the Editor offers the same in a banner above the code.
 3. On the Live Editor tab press **Run and Advance**. It runs the section
    the cursor is in, shows that section's output, plots included, and
    moves to the next. Read the text, look at the output, press it again.

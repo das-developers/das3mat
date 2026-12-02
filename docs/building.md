@@ -46,8 +46,9 @@ The MATLAB code sets the floor, at R2017b. It uses `isfile` and
 `isstring` from R2016b. The add-on file states R2017b as its minimum, and
 MATLAB will not install it on anything older.
 
-To keep that true, new code in `+das3/` and `examples/` stays with
-functions and syntax present in R2017b. The tests run under R2021a and
+To keep that true, new code in `+das3/`, `examples/` and
+`docs/getting_started.m` stays with functions and syntax present in
+R2017b. The tests run under R2021a and
 later, so they do not catch a newer one; the "Introduced in" line at the
 foot of a function's reference page says when it arrived. If a newer
 function is worth having, raise the release in
@@ -114,7 +115,8 @@ No MATLAB code goes into a `dist.<n_arch>` folder.
 
 Copy the `dist.*` folders from the other build machines in beside the
 local one, then run it. It needs MATLAB R2023a or later, which need not
-be the release that built the mex files. It writes, under `dist/`:
+be the release that built the mex files; R2024b is the release it is run
+with. It writes, under `dist/`:
 
 | Output | What it is |
 |---|---|
@@ -126,6 +128,18 @@ The toolbox holds `+das3/`, `examples/`, `README.md`, `CHANGELOG.md`,
 `LICENSE`, the license texts, and `BINARIES.txt`, which repeats each
 build record. Only files git tracks are taken, so editor leftovers stay
 out. The source, the build files and the tests are not part of it.
+
+Two files of `docs/` go in as something else:
+
+- `docs/getting_started.m` becomes the live script
+  `das3_getting_started.mlx` at the top of the toolbox, the page MATLAB
+  opens when an install finishes. It is a plain script in git so that
+  changes to it can be read. MATLAB documents no command that makes a live
+  script from one, so the packager uses the editor's own function,
+  `matlab.internal.liveeditor.openAndSave`. That works with no desktop in
+  R2024b and not in R2021a, and the packager stops if the page is not made.
+- `docs/das3_icon_blue_gold_248x168.png` is the picture the Add-On
+  Manager shows.
 
 Rules it follows:
 

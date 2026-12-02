@@ -13,6 +13,7 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 	% 2026-11-30  CF 5.2, CP  Logins per server and realm, tried before kept;
 	%                         das3.list
 	% 2026-12-01  CF 5.2, CP  A DOI as a catalog name
+	% 2026-12-02  CF 5.2, CP  das3.examples
 	%
 	% CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -610,6 +611,39 @@ classdef (TestTags = {'offline'}) OfflineTest < matlab.unittest.TestCase
 			tc.verifyEqual(numel(das3.credentials), 2);
 			das3.logout(das3.credentials);
 			delete(sKeyFile);
+		end
+
+		function examplesAreCopied(tc)
+			% To a folder with a space in its name, which is what a Windows
+			% user's documents folder tends to have
+			sDir = fullfile(tc.sTmp, 'my examples');
+			[~, sGot] = evalc('das3.examples(sDir, ''open'', false)');
+			tc.verifyTrue(isfolder(sGot));
+			lHave = dir(fullfile(sGot, 'ex*.m'));
+			tc.verifyGreaterThanOrEqual(numel(lHave), 3);
+			sFirst = fullfile(sGot, 'ex01_cat_list.m');
+			tc.verifyTrue(isfile(sFirst));
+
+			% An edited copy is kept, and named, until replace says otherwise
+			sOrig = fileread(sFirst);
+			fid = fopen(sFirst, 'w'); fprintf(fid, '%% mine\n'); fclose(fid);
+			sSaid = evalc('das3.examples(sDir, ''open'', false)');
+			tc.verifyEqual(fileread(sFirst), sprintf('%% mine\n'));
+			tc.verifyTrue(contains(sSaid, 'ex01_cat_list.m'));
+			tc.verifyTrue(contains(sSaid, 'left as they are'));
+
+			evalc('das3.examples(sDir, ''replace'', true, ''open'', false)');
+			tc.verifyEqual(fileread(sFirst), sOrig);
+
+			tc.verifyError(@() das3.examples(sDir, 'nosuch', true), 'das3:argcheck');
+			tc.verifyError(@() das3.examples(sDir, 'replace'), 'das3:argcheck');
+			rmdir(sGot, 's');
+
+			% With no folder named, not from inside das3mat itself
+			sRoot = fileparts(fileparts(which('das3.examples')));
+			tc.applyFixture(matlab.unittest.fixtures.CurrentFolderFixture(sRoot));
+			tc.verifyError(@() das3.examples('open', false), 'das3:io');
+			tc.verifyFalse(isfolder(fullfile(sRoot, 'das3_examples')));
 		end
 	end
 

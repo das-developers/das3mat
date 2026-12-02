@@ -10,6 +10,7 @@ function varargout = das3mex(varargin) %#ok<STOUT>
 % History
 %
 % 2026-12-01  CF 5.2, CP  First version
+% 2026-12-02  CF 5.2, CP  The build page is docs/building.md
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -18,9 +19,9 @@ function varargout = das3mex(varargin) %#ok<STOUT>
 
 	if isempty(sHave)
 		sHas = ['It has none for any platform: this is a source tree that has ' ...
-			'not been built.  BUILDING.md at its top says how.'];
+			'not been built.  docs/building.md in it says how.'];
 	else
-		sHas = sprintf(['It has %s.  BUILDING.md in the das3mat source says how ' ...
+		sHas = sprintf(['It has %s.  docs/building.md in the das3mat source says how ' ...
 			'to build one for this platform.'], strjoin({sHave.name}, ', '));
 	end
 

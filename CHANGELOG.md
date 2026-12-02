@@ -7,17 +7,27 @@ Newest release first.
 
 ## 0.2.1 - 2026-12-02
 
+Built on das2C 3.0.9.
+
 ### Behavior
 
 - On a platform with no compiled gateway the error is `das3:nomex`, which
   names the platform and the file it needs.
+
+### API
+
+- `das3.examples` copies the tutorial scripts out of an installed add-on to
+  a folder of the user's and opens the first.
 
 ### Build
 
 - `make dist` and `make package` gather a release and write the MATLAB
   add-on file, `dist/das3mat-<version>.mltbx`.
 
-- Build and packaging instructions are in `BUILDING.md`.
+- The add-on has an icon, and installing it opens a getting-started live
+  script that draws a first plot.
+
+- Build and packaging instructions are in `docs/building.md`.
 
 - Linux build trees are named for the distribution, `build.rocky9.x86_64`
   for one, and the mex file is copied from there into `+das3/private`.

@@ -6,8 +6,9 @@ function [sInfo] = das3mat_package(varargin)
 %   s = das3mat_package(...)          also return what was packaged
 %
 % Run by "make package", or from MATLAB with this folder on the path.  It
-% needs R2023a or later for matlab.addons.toolbox.ToolboxOptions.  That
-% need not be the release the mex files were built with.
+% needs R2023a or later for matlab.addons.toolbox.ToolboxOptions, and a
+% release that can write a live script with no desktop: R2024b can, R2021a
+% cannot.  That need not be the release the mex files were built with.
 %
 % A release is the MATLAB code, which is the same everywhere, and one mex
 % file for each MATLAB platform.  "make dist" on a build machine leaves that
@@ -23,6 +24,11 @@ function [sInfo] = das3mat_package(varargin)
 % The MATLAB code, examples, README, CHANGELOG and LICENSE are the files
 % git tracks, so editor leftovers and scratch files stay out.  The source,
 % the build files and the tests are not part of the toolbox.
+%
+% Two files of docs/ go in as something else.  getting_started.m is turned
+% into a live script, das3_getting_started.mlx at the top of the toolbox,
+% which MATLAB opens when an install finishes.  The icon is the picture the
+% Add-On Manager shows.  Both are checked as the toolbox files are.
 %
 % MATLAB has one mex file for all of Linux.  When several dist folders hold
 % a Linux build the one from the oldest C library is taken, since it loads
@@ -41,6 +47,8 @@ function [sInfo] = das3mat_package(varargin)
 % History
 %
 % 2026-12-01  CF 5.2, CP  First version
+% 2026-12-02  CF 5.2, CP  Getting-started live script, icon, das3.examples
+%                         in the description
 %
 % CF - Claude Fable, CO - Claude Opus, CP - C. Piker
 
@@ -54,14 +62,23 @@ function [sInfo] = das3mat_package(varargin)
 	% contains, endsWith, newline, isstring and adding arrays of unlike size
 	% in R2016b.  The compiled gateway asks less of MATLAB than that.
 	%
-	% WATCH FOR: a function or syntax newer than R2017b in +das3 or
-	% examples raises this floor.  Either do without it or change the
-	% release here and in BUILDING.md.  Tests run under R2021a and later, so
-	% they do not catch one.
+	% WATCH FOR: a function or syntax newer than R2017b in +das3, examples
+	% or the getting-started page raises this floor.  Either do without it
+	% or change the release here and in docs/building.md.  Tests run under
+	% R2021a and later, so they do not catch one.
 	MIN_RELEASE = 'R2017b';
 
 	% What goes in the toolbox, as git pathspecs
 	PARTS = '+das3 examples README.md CHANGELOG.md LICENSE';
+
+	% The getting-started page: its source as a plain script, and the live
+	% script made from it.  The live script is at the top of the toolbox,
+	% which is on the path, so that running it from the editor does not ask
+	% to change folder.
+	GUIDE_SRC = 'docs/getting_started.m';
+	GUIDE     = 'das3_getting_started.mlx';
+
+	ICON = 'docs/das3_icon_blue_gold_248x168.png';
 
 	bCheck = true;
 	for k = 1:2:numel(varargin)
@@ -96,10 +113,15 @@ function [sInfo] = das3mat_package(varargin)
 	sDas2C  = git(sRoot, 'rev-parse HEAD:deps/das2C');
 	cFiles  = strsplit(git(sRoot, ['ls-files -- ' PARTS]), newline);
 	cFiles  = cFiles(~cellfun(@isempty, cFiles));
-	sChange = git(sRoot, ['status --porcelain -- ' PARTS]);
+	sChange = git(sRoot, ['status --porcelain -- ' PARTS ' ' GUIDE_SRC ' ' ICON]);
 
 	if isempty(cFiles)
 		error('das3mat:package', 'git lists no files for the toolbox under %s', sRoot);
+	end
+	for c = {GUIDE_SRC, ICON}
+		if isempty(git(sRoot, ['ls-files -- ' c{1}]))
+			error('das3mat:package', 'git does not track %s, which the toolbox needs', c{1});
+		end
 	end
 	if ~isempty(sChange)
 		cProblem{end + 1} = sprintf('files of the toolbox have uncommitted changes:\n%s', sChange);
@@ -221,6 +243,9 @@ function [sInfo] = das3mat_package(varargin)
 	end
 	fclose(f);
 
+	sGuide = fullfile(sTbx, GUIDE);
+	makeGuide(fullfile(sRoot, GUIDE_SRC), sGuide);
+
 	%% The toolbox file and the zip
 
 	sBase = fullfile(sOut, sprintf('das3mat-%s', sVer));
@@ -237,9 +262,11 @@ function [sInfo] = das3mat_package(varargin)
 	opts.Description          = ['MATLAB bindings for the das2C library.  Data sources ' ...
 		'are found by name in the das catalog and their values are read straight ' ...
 		'into memory as ordinary MATLAB arrays, with no server addresses in user ' ...
-		'code.  The examples folder is a tutorial in three parts.'];
+		'code.  das3.examples copies a tutorial in three parts to a folder of ' ...
+		'yours.'];
 	opts.ToolboxMatlabPath    = sTbx;
-	opts.ToolboxGettingStartedGuide = fullfile(sTbx, 'examples', 'ex01_cat_list.m');
+	opts.ToolboxGettingStartedGuide = sGuide;
+	opts.ToolboxImageFile     = fullfile(sRoot, ICON);
 	opts.MinimumMatlabRelease = MIN_RELEASE;
 	opts.OutputFile           = [sBase '.mltbx'];
 
@@ -273,6 +300,32 @@ function [sOut] = git(sRoot, sArgs)
 		error('das3mat:package', 'git %s failed: %s', sArgs, strtrim(sOut));
 	end
 	sOut = regexprep(sOut, '\s+$', '');
+end
+
+% Write the live script sTo from the plain script sFrom.
+%
+% WATCH FOR: MATLAB documents no way to do this without a person at the
+% editor.  The function here is the editor's own and is not a documented
+% one, so a later release may drop or change it.  It needs no desktop in
+% R2024b; in R2021a it fails with "Connector is not running".  Should it
+% go, the way left is to make the live script by hand, Open as Live Script
+% and then Save As, keep that file in git and copy it in here.
+function makeGuide(sFrom, sTo)
+	sWhy = '';
+	try
+		matlab.internal.liveeditor.openAndSave(sFrom, sTo);
+	catch err
+		sWhy = err.message;
+	end
+	sGot = dir(sTo);
+	if isempty(sWhy) && (isempty(sGot) || sGot(1).bytes == 0)
+		sWhy = 'nothing was written';
+	end
+	if ~isempty(sWhy)
+		error('das3mat:package', ['Not packaged: MATLAB %s did not make the ' ...
+			'getting-started live script from %s (%s).  R2024b is known to.'], ...
+			version('-release'), sFrom, strtrim(sWhy));
+	end
 end
 
 % "key = value" lines as a struct
